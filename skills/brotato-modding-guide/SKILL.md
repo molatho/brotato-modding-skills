@@ -121,4 +121,7 @@ Dependencies (e.g. ContentLoader) are handled by `brotato-workspace` (`deps add`
 - Give 1–3 steps, not the whole table, unless they asked for an overview or roadmap.
 - Point to the owning skill for details rather than re-explaining its whole workflow here.
 - If a named skill is missing, give the install command above.
+- If the user won't run scripts from this repository, tell the agent to use the manual fallback
+  README in the owning skill's scripts directory; it covers the same steps without executing
+  repository code.
 - Do not create files or links from this skill — only the owning skill should do that, and `brotato-workspace` only after consent.

@@ -9,6 +9,9 @@ Create a mod that the loader accepts. Most "mod doesn't load" problems are wrong
 
 **Workspace:** if `.brotato.json` exists at the workspace root (see the `brotato-workspace` skill), create the mod under `<workspace>/<paths.mods>` — standard: `mods-unpacked/`. Without a marker, use the path the user gives or the project's `mods-unpacked/`.
 
+**No-trust fallback:** if the user or environment won't run scripts from this repository, perform
+the manifest checks manually using `scripts/README.md` instead of the validator scripts.
+
 ## When to use
 
 - "Create a new Brotato mod" / "start a mod".

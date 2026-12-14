@@ -9,6 +9,9 @@ A **workspace** is the folder that holds the recovered game project, the toolcha
 
 **Do not create any folders, marker, or link before the user explicitly agrees.**
 
+**No-trust fallback:** if the user or environment won't run scripts from this repository, use the
+manual step-by-step instructions in `scripts/README.md` instead of the workspace scripts.
+
 ## Proposed layout
 
 ```

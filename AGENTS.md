@@ -26,6 +26,9 @@ Rules for the set:
   the stricter mod-level validator may report real version drift in old reference mods (for
   example a `res://` path that moved in a newer game build) and those are findings, not test
   failures.
+- Every `scripts/` directory must contain a `README.md` with step-by-step manual fallbacks for users
+  or environments that will not execute repository-provided scripts. The fallback must cover every
+  script in that directory and not require the scripts.
 
 ## Repository layout
 

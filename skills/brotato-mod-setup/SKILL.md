@@ -9,6 +9,9 @@ Get (or repair) a working Brotato modding environment: Godot 3.6 + GodotSteam, a
 
 **Workspace layout.** The suite can place everything in a standard workspace (see the `brotato-workspace` skill): `.game/` for the recovered project, `.tools/` for the toolchain, and `mods-unpacked/` at the workspace root. If `.brotato.json` exists at the workspace root, read its `paths` and use them. If no layout has been chosen, offer the standard one through `brotato-workspace` and create it only if the user agrees. Without a workspace layout, use the paths the user gives and the generic `<project>` / `<tools>` wording below.
 
+**No-trust fallback:** if the user or environment won't run scripts from this repository, use the
+manual download/extract/copy steps in `scripts/README.md` instead of `bootstrap_tools`.
+
 ## When to use
 
 - The user is new to Brotato modding and needs an environment.

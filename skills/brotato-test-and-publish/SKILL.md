@@ -8,6 +8,10 @@ description: Test, package, and publish a Brotato mod — validate the manifest 
 Test the mod the way players will run it, then publish it. The editor loop hides zip-layout and
 `.import` bugs; an un-isolated launch can write to the real save profile.
 
+**No-trust fallback:** if the user or environment won't run scripts from this repository, follow
+the manual validation, zip, launch, import, and smoke-check steps in `scripts/README.md` instead of
+the helper scripts in `scripts/`.
+
 ## When to use
 
 - The mod must be tested as players will run it.

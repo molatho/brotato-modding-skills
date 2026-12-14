@@ -64,6 +64,9 @@ and the same exit codes: 0 success, 1 validation failure, 2 usage/IO error. The 
 `brotato-mod-skeleton/scripts/` and, because skills install independently, is duplicated in
 `brotato-test-and-publish/scripts/`.
 
+Each `scripts/` directory also includes a `README.md` with step-by-step manual fallbacks for
+environments that do not want to execute scripts from this repository.
+
 ## Source material
 
 The research this suite is built from lives in `.input/` (gitignored, not published):

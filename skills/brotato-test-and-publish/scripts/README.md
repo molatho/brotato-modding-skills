@@ -1,0 +1,151 @@
+# Manual fallback — validation, build, launch, import
+
+The files in this directory are conveniences. If you or the user do not want to execute code from
+this repository, use these steps instead. They cover every helper in this directory:
+`validate_manifest`, `validate_mod`, `build_mod`, `launch_test`, and `import_assets`.
+
+Run commands from the workspace root; use the platform-appropriate form. `--project` in the
+Python/Bash examples means the recovered Godot project folder (usually `.game/`), and
+`--out`/`-Out` in `build_mod` is the destination folder for the zip.
+
+## `validate_manifest`
+
+Run the same static manifest checks listed in the `brotato-mod-skeleton` skill's manual fallback:
+
+- Folder name is exactly `<namespace>-<name>`; both halves match `^[A-Za-z0-9_]{3,}$`.
+- `version_number` is `x.y.z` semver (strict, no leading zeros or suffix, ≤16 characters).
+- Root keys: `name`, `namespace`, `version_number`, `description`, `website_url`,
+  `dependencies`, `extra`.
+- `extra.godot` keys: `authors`, `compatible_mod_loader_version`, `compatible_game_version`.
+- Each id in `dependencies`, `optional_dependencies`, `incompatibilities`, and `load_before` is
+  `namespace-name` (exactly one hyphen, ≥7 chars, valid halves), not this mod's own id, and not
+  repeated across the overlapping relationship arrays.
+- `manifest.json` and `mod_main.gd` exist; `mod_main.gd` declares `extends Node` (warn if not).
+- JSON parses.
+
+The full checklist is in `references/checklist.md`.
+
+## `validate_mod`
+
+Do this after the manifest is valid.
+
+1. Collect every `.gd`, `.tscn`, `.tres`, `.import`, and `.gdshader` file in the mod folder.
+2. For each text file, find every literal `res://...` reference. For `.gd` files, ignore comments
+   (anything after `#` on a line). Ignore dynamic references containing `%`, `{`, `}`, or `*`.
+   - POSIX starting point:
+     `grep -RInE 'res://' --include='*.gd' --include='*.tscn' --include='*.tres' --include='*.import' --include='*.gdshader' mods-unpacked/<id>`
+   - PowerShell starting point:
+     `Get-ChildItem mods-unpacked\<id> -Recurse -File -Include *.gd,*.tscn,*.tres,*.import,*.gdshader | Select-String -Pattern 'res://[^"\s]+'`
+3. Resolve each reference and check it exists:
+   - `res://mods-unpacked/<rest>` → `<mods-root>/<rest>` (the folder that contains the mod, usually
+     `<workspace>/mods-unpacked/`; if the mod is under a project's `mods-unpacked/`, use that).
+   - `res://.import/<name>` → `<project>/.import/<name>` or `<workspace>/.import/<name>`.
+   - any other `res://...` → `<project>/<path>`.
+   A reference to a directory counts as existing if that directory exists. Record the referencing
+   file for any missing target.
+4. Check imported assets: every file with extension `.png`, `.jpg`, `.jpeg`, `.webp`, `.svg`,
+   `.ogg`, `.wav`, `.mp3`, `.ttf`, `.otf`, `.glb`, `.gltf`, `.obj`, `.dae`, or `.csv` must have a
+   sibling `<file>.import`. A `.csv` without `.csv.import` means the editor has not imported the
+   translation yet (`import_assets` or manual editor open is needed).
+5. Inspect every `.import` sidecar: each `res://.import/<name>` reference must point at an existing
+   compiled cache file in the project `.import/` or workspace `.import/` folder. These are the files
+   that must be packaged.
+6. List every missing target/sidecar/cache file with its referencing file. Fix them or report them
+   as validation errors.
+
+Literal `res://` checks cover extension targets (`extends "res://..."`, extension install paths) but
+cannot prove that a script parses or loads against the current game build. Use the editor and the
+runtime check below for that.
+
+## `build_mod`
+
+1. Read `namespace` and `name` from `manifest.json`; the mod id is `namespace-name`. Confirm the
+   mod folder is named exactly that.
+2. Create a temporary staging folder containing `mods-unpacked/`, and copy the whole mod folder to
+   `staging/mods-unpacked/<id>/` (this includes the mod's `.import` sidecars and any
+   `.translation` files).
+3. For each `.import` sidecar in the mod folder, collect the filenames in every
+   `res://.import/<name>` reference. For each unique name, find the compiled cache file in
+   `<project>/.import/<name>` or `<workspace>/.import/<name>` and copy it to
+   `staging/.import/<name>`. If any is missing, stop: open the project in the editor to regenerate
+   the import cache, or run the import scan first.
+4. Zip the **contents** of the staging folder so the zip root contains `mods-unpacked/<id>/…` and
+   (if needed) `.import/…`. Do not zip the staging folder itself. Use a zip tool that writes forward
+   slash (`/`) entry paths (7-Zip and `zip` do; inspect the archive entries before shipping).
+   Exclude dependency mods and vanilla files.
+5. Re-open the zip and verify:
+   - `mods-unpacked/<id>/manifest.json` and `mods-unpacked/<id>/mod_main.gd` exist;
+   - every compiled cache name collected in step 3 exists as `.import/<name>`;
+   - every entry is either under `mods-unpacked/<id>/` or `.import/`.
+6. Leave the verified zip in `dist/<id>.zip` or the chosen output folder.
+
+## `launch_test`
+
+1. Ensure `<project>/steam_appid.txt` exists and contains only `1942280`. Without it, Steam's
+   `restartAppIfNecessary` may relaunch the **installed** game (and write to the real profile).
+2. Create an isolated user-data root, for example `<workspace>/.tools/test-user`.
+3. Create a profile settings file for every user id you may run under:
+   - take SteamID64 values from `<Steam>/config/loginusers.vdf`;
+   - also take any existing directory names under the real `Brotato` user-data folder;
+   - always include the fallback id `user`.
+   Paths:
+   - Windows/Linux: `<isolated>/Brotato/<id>/settings.json`
+   - macOS: `<isolated>/Library/Application Support/Brotato/<id>/settings.json`
+
+   Write:
+
+   ```json
+   {"current_profile_id":0,"settings":{"fullscreen":false}}
+   ```
+4. Launch the GodotSteam editor executable from the project working directory with the user-data
+   environment variable pointed at `<isolated>`. Restore the environment for your own shell after
+   the launch (or launch from a temporary shell).
+
+   Windows PowerShell example:
+
+   ```powershell
+   $isolated = Join-Path $PWD '.tools\test-user'
+   # create <isolated>\Brotato\<id>\settings.json for each id first
+   $old = $env:APPDATA
+   $env:APPDATA = $isolated
+   Push-Location .game
+   try {
+     & "..\.tools\godotsteam\godotsteam.36.editor.windows.64.exe" --path . --no-window
+   } finally {
+     Pop-Location
+     $env:APPDATA = $old
+   }
+   ```
+
+   Use the actual editor path for your install.
+
+   POSIX shape (run from the project directory so `steam_appid.txt` is in the working directory):
+
+   ```sh
+   root="$PWD"
+   ( cd .game && XDG_DATA_HOME="$root/.tools/test-user" \
+       "$root/.tools/godotsteam/godotsteam.36.editor.linux.64" --path . --no-window )
+   # macOS uses HOME="$root/.tools/test-user" instead of XDG_DATA_HOME.
+   ```
+
+5. `--no-window` works once the isolated settings have `fullscreen: false`; otherwise the recovered
+   game applies the saved fullscreen setting. The isolated logs are written under
+   `<isolated>/Brotato/<id>/logs/` (or the macOS equivalent), not `%APPDATA%\Brotato`.
+6. For a smoke check, either add your own lookup logging or use the example helper
+   `references/examples/smoke_test.gd` with the environment variables
+   `BROTATO_SMOKE_TEST=1` and `BROTATO_SMOKE_TEST_OUT=<json file>`. The intended result is a JSON
+   object with `"ok": true`. Inspect the helper before copying it; a manual equivalent is to launch
+   in the isolated profile and use the Debugger/DebugService or temporary lookup prints to confirm
+   your items, weapons, characters, and content set are present and unlocked.
+
+## `import_assets`
+
+1. Find every `*.csv` under the project and `<workspace>/mods-unpacked/`.
+2. Open the project in the editor normally:
+   `<godot> --path <project> --editor` (optionally `--no-window` if your platform supports it).
+3. Keep the editor open while it scans. Do **not** use `--editor --quit` for the first scan; it
+   exits before the CSV imports finish.
+4. For each CSV, wait until its `<name>.csv.import` sidecar exists and every `.translation` file in
+   its `dest_files` list exists next to it. Once all of them exist, close the editor.
+5. If some are still missing, leave the editor open longer or check the Godot file-system scan/
+   errors; do not delete the CSV.
