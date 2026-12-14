@@ -2,14 +2,22 @@
 #
 # Usage:
 #   launch_test.ps1 [workspace] [-Project DIR] [-Godot PATH] [-NoWindow]
-#                   [-Smoke] [-SmokeOut FILE] [-Timeout SECONDS]
+#                   [-Smoke] [-SmokeOut FILE]
+#                   [-Playtest] [-PlaytestSeconds SECONDS] [-PlaytestOut FILE]
+#                   [-Timeout SECONDS]
 #
 # Isolation: the child process gets APPDATA=<workspace>/.tools/test-user, so
 # user:// (saves, settings, logs, mod configs) is not the real profile. Settings
-# for known Steam user ids are pre-created with fullscreen=false.
+# for known Steam user ids are pre-created with fullscreen=false and volume 0.1
+# on all channels.
 #
 # Smoke mode: sets BROTATO_SMOKE_TEST=1 and BROTATO_SMOKE_TEST_OUT=<file>; the
 # mod's smoke helper writes a JSON result and quits.
+#
+# Playtest mode: sets BROTATO_PLAYTEST=1, BROTATO_PLAYTEST_OUT=<file>, and
+# BROTATO_PLAYTEST_SECONDS=<seconds>; the playtest helper starts a real run,
+# writes a JSON result, and quits. The current godot.log and modloader.log are
+# then scanned for runtime errors (shutdown-only engine noise is ignored).
 #
 # Exit codes: 0 success, 1 validation/test failure, 2 usage/IO error.
 # Windows PowerShell 5.1 compatible. On Linux/macOS use launch_test.py or .sh.
@@ -22,15 +30,27 @@ param(
     [switch]$NoWindow,
     [switch]$Smoke,
     [string]$SmokeOut = '',
+    [switch]$Playtest,
+    [int]$PlaytestSeconds = 12,
+    [string]$PlaytestOut = '',
     [int]$Timeout = 0
 )
 
 $ErrorActionPreference = 'Stop'
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-$SettingsJson = '{"current_profile_id":0,"settings":{"fullscreen":false}}'
+$SettingsJson = '{"current_profile_id":0,"settings":{"fullscreen":false,"volume":{"ambient":0.1,"master":0.1,"music":0.1,"sound":0.1}}}'
 
 if ($env:OS -ne 'Windows_NT') {
     Write-Host 'ERROR: launch_test.ps1 targets Windows; use launch_test.py or launch_test.sh on this host'
+    exit 2
+}
+
+if ($Smoke -and $Playtest) {
+    Write-Host 'ERROR: -Smoke and -Playtest are mutually exclusive'
+    exit 2
+}
+if ($Playtest -and $PlaytestSeconds -lt 1) {
+    Write-Host 'ERROR: -PlaytestSeconds must be at least 1'
     exit 2
 }
 
@@ -111,6 +131,9 @@ foreach ($profileId in $profileIds) {
 $resultPath = $null
 $envSmoke = $env:BROTATO_SMOKE_TEST
 $envSmokeOut = $env:BROTATO_SMOKE_TEST_OUT
+$envPlaytest = $env:BROTATO_PLAYTEST
+$envPlaytestOut = $env:BROTATO_PLAYTEST_OUT
+$envPlaytestSeconds = $env:BROTATO_PLAYTEST_SECONDS
 if ($Smoke) {
     if ($SmokeOut -eq '') {
         $resultPath = Join-Path $workspacePath '.tools\test-results\smoke_test.json'
@@ -129,13 +152,32 @@ if ($Smoke) {
     }
     if ($Timeout -eq 0) { $Timeout = 60 }
 }
+elseif ($Playtest) {
+    if ($PlaytestOut -eq '') {
+        $resultPath = Join-Path $workspacePath '.tools\test-results\playtest.json'
+    }
+    else {
+        $resultPath = $PlaytestOut
+        if (-not [System.IO.Path]::IsPathRooted($resultPath)) {
+            $resultPath = Join-Path $workspacePath $resultPath
+        }
+    }
+    $resultPath = [System.IO.Path]::GetFullPath($resultPath)
+    $resultParent = Split-Path -Parent $resultPath
+    New-Item -ItemType Directory -Force -Path $resultParent | Out-Null
+    if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
+        Remove-Item -LiteralPath $resultPath -Force
+    }
+    if ($Timeout -eq 0) { $Timeout = $PlaytestSeconds + 30 }
+}
 
 Write-Host "project: $projectPath"
 Write-Host "godot: $godotPath"
 Write-Host "isolated user dir: $testUser"
 Write-Host "profiles: $($profiles -join ', ')"
 if ($Smoke) { Write-Host "smoke result: $resultPath" }
-Write-Host "logs: $testUser\Brotato\<steamid>\logs\"
+elseif ($Playtest) { Write-Host "playtest result: $resultPath" }
+Write-Host "logs: $testUser\Brotato\logs\"
 
 $argString = '--path "' + $projectPath + '"'
 if ($NoWindow) { $argString += ' --no-window' }
@@ -148,6 +190,11 @@ try {
         $env:BROTATO_SMOKE_TEST = '1'
         $env:BROTATO_SMOKE_TEST_OUT = $resultPath
     }
+    elseif ($Playtest) {
+        $env:BROTATO_PLAYTEST = '1'
+        $env:BROTATO_PLAYTEST_OUT = $resultPath
+        $env:BROTATO_PLAYTEST_SECONDS = [string]$PlaytestSeconds
+    }
     $process = Start-Process -FilePath $godotPath -ArgumentList $argString -WorkingDirectory $projectPath -PassThru -NoNewWindow
 }
 catch {
@@ -158,6 +205,9 @@ finally {
     $env:APPDATA = $oldAppData
     $env:BROTATO_SMOKE_TEST = $envSmoke
     $env:BROTATO_SMOKE_TEST_OUT = $envSmokeOut
+    $env:BROTATO_PLAYTEST = $envPlaytest
+    $env:BROTATO_PLAYTEST_OUT = $envPlaytestOut
+    $env:BROTATO_PLAYTEST_SECONDS = $envPlaytestSeconds
 }
 
 $timedOut = $false
@@ -189,6 +239,74 @@ if ($Smoke) {
     $json = $result | ConvertTo-Json -Depth 10
     Write-Host "SMOKE: $json"
     if ($result.ok -eq $true) { exit 0 }
+    exit 1
+}
+
+if ($Playtest) {
+    $resultOk = $false
+    if (-not (Test-Path -LiteralPath $resultPath -PathType Leaf)) {
+        Write-Host "PLAYTEST FAIL: no result file written (timedOut=$timedOut, exit=$($process.ExitCode))"
+    }
+    else {
+        $result = $null
+        try {
+            $result = Get-Content -LiteralPath $resultPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        }
+        catch {
+            Write-Host "PLAYTEST FAIL: cannot read result: $($_.Exception.Message)"
+        }
+        if ($null -ne $result) {
+            $json = $result | ConvertTo-Json -Depth 10
+            Write-Host "PLAYTEST: $json"
+            $resultOk = ($result.ok -eq $true)
+            if (-not $resultOk) { Write-Host 'PLAYTEST FAIL: result ok is not true' }
+        }
+    }
+
+    $logs = @()
+    foreach ($name in @('godot.log', 'modloader.log')) {
+        $file = Get-ChildItem -LiteralPath $testUser -Recurse -File -Filter $name -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($null -ne $file) { $logs += $file }
+    }
+    $errors = New-Object System.Collections.Generic.List[string]
+    foreach ($log in $logs) {
+        try {
+            $lines = Get-Content -LiteralPath $log.FullName -Encoding UTF8 -ErrorAction Stop
+        }
+        catch {
+            $errors.Add(("{0}: cannot read: {1}" -f $log.Name, $_.Exception.Message)) | Out-Null
+            continue
+        }
+        foreach ($line in $lines) {
+            if ($log.Name -eq 'modloader.log') {
+                $isError = ($line -cmatch '(^|\s)(ERROR|FATAL)\b')
+            }
+            else {
+                $isError = ($line -cmatch '^(SCRIPT ERROR:|Parse Error:|ERROR:|FATAL)')
+            }
+            if (-not $isError) { continue }
+            if ($line -match 'Condition "_first != nullptr" is true\.|ObjectDB instances leaked at exit|Resources still in use at exit|There are still MemoryPool allocs in use at exit') { continue }
+            $errors.Add(("{0}: {1}" -f $log.Name, $line)) | Out-Null
+        }
+    }
+    if ($logs.Count -gt 0) {
+        Write-Host ("PLAYTEST logs: " + (($logs | ForEach-Object { $_.FullName }) -join ', '))
+    }
+    else {
+        Write-Host "PLAYTEST FAIL: no godot.log or modloader.log under $testUser"
+    }
+    if ($errors.Count -gt 0) {
+        Write-Host "PLAYTEST LOG ERRORS ($($errors.Count)):"
+        foreach ($line in $errors) { Write-Host "  $line" }
+    }
+    elseif ($logs.Count -gt 0) {
+        Write-Host 'PLAYTEST logs clean'
+    }
+    if ($timedOut) { Write-Host 'PLAYTEST FAIL: timed out' }
+    if ($resultOk -and -not $timedOut -and $logs.Count -gt 0 -and $errors.Count -eq 0) {
+        Write-Host 'PLAYTEST OK'
+        exit 0
+    }
     exit 1
 }
 

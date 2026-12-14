@@ -1,8 +1,10 @@
-# Runtime smoke test helper for a mod. Copy next to mod_main.gd, or adapt the
+# Content smoke test helper for a mod. Copy next to mod_main.gd, or adapt the
 # checks into mod_main.gd. Adapted from the vanilla ItemService/ProgressData
 # lookup + unlock APIs (the pattern reference mods use for lookup logging).
 # The test launcher (scripts/launch_test.*) sets BROTATO_SMOKE_TEST=1 and
 # BROTATO_SMOKE_TEST_OUT=<json path>; without those variables this node does nothing.
+# This only checks content registration/unlock state. For a live run with log
+# scanning, use the separate playtest.gd helper.
 #
 # From mod_main.gd::_ready():
 #   if OS.get_environment("BROTATO_SMOKE_TEST") == "1":

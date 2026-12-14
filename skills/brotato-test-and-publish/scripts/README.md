@@ -1,8 +1,9 @@
-# Manual fallback — validation, build, launch, import
+# Manual fallback — validation, build, launch, import, and playtest
 
 The files in this directory are conveniences. If you or the user do not want to execute code from
 this repository, use these steps instead. They cover every helper in this directory:
-`validate_manifest`, `validate_mod`, `build_mod`, `launch_test`, and `import_assets`.
+`validate_manifest`, `validate_mod`, `build_mod`, `launch_test` (including its content-smoke and
+gameplay-playtest modes), and `import_assets`.
 
 Run commands from the workspace root; use the platform-appropriate form. `--project` in the
 Python/Bash examples means the recovered Godot project folder (usually `.game/`), and
@@ -95,7 +96,7 @@ runtime check below for that.
    Write:
 
    ```json
-   {"current_profile_id":0,"settings":{"fullscreen":false}}
+   {"current_profile_id":0,"settings":{"fullscreen":false,"volume":{"ambient":0.1,"master":0.1,"music":0.1,"sound":0.1}}}
    ```
 4. Launch the GodotSteam editor executable from the project working directory with the user-data
    environment variable pointed at `<isolated>`. Restore the environment for your own shell after
@@ -130,13 +131,24 @@ runtime check below for that.
 
 5. `--no-window` works once the isolated settings have `fullscreen: false`; otherwise the recovered
    game applies the saved fullscreen setting. The isolated logs are written under
-   `<isolated>/Brotato/<id>/logs/` (or the macOS equivalent), not `%APPDATA%\Brotato`.
-6. For a smoke check, either add your own lookup logging or use the example helper
+   `<isolated>/Brotato/logs/` (macOS: `<isolated>/Library/Application Support/Brotato/logs/`), not
+   `%APPDATA%\Brotato`.
+6. For a content smoke check, either add your own lookup logging or use the example helper
    `references/examples/smoke_test.gd` with the environment variables
    `BROTATO_SMOKE_TEST=1` and `BROTATO_SMOKE_TEST_OUT=<json file>`. The intended result is a JSON
    object with `"ok": true`. Inspect the helper before copying it; a manual equivalent is to launch
    in the isolated profile and use the Debugger/DebugService or temporary lookup prints to confirm
    your items, weapons, characters, and content set are present and unlocked.
+7. For a gameplay playtest, copy `references/examples/playtest.gd` next to `mod_main.gd` and add the
+   `BROTATO_PLAYTEST` hook from `references/test-automation.md`; set `BROTATO_PLAYTEST=1`,
+   `BROTATO_PLAYTEST_OUT=<json file>`, `BROTATO_PLAYTEST_SECONDS=<seconds>`, and optionally
+   `BROTATO_PLAYTEST_CHARACTER` / `BROTATO_PLAYTEST_ITEMS` / `BROTATO_PLAYTEST_WEAPONS`, then
+   launch as above. The helper starts a real run, waits, writes the result, and quits. Require
+   `"ok": true` in the JSON, then inspect the current `godot.log` and `modloader.log` under the
+   isolated log directory for lines starting with `SCRIPT ERROR:`, `Parse Error:`, `ERROR:`,
+   `FATAL`, and for modloader error-level lines. Ignore shutdown-only
+   `Condition "_first != nullptr"` and engine cleanup lines. Without the helper hook the game waits
+   for the timeout and no result file is written.
 
 ## `import_assets`
 

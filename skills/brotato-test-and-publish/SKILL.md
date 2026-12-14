@@ -1,6 +1,6 @@
 ---
 name: brotato-test-and-publish
-description: Test, package, and publish a Brotato mod — validate the manifest and mod references, build and verify the zip, run the recovered project in an isolated profile with a runtime smoke test, import CSVs, test the packaged Workshop loop, read modloader.log/godot.log, and upload. Use when packaging a mod, debugging why it does not load, verifying content or extension targets, or publishing to Steam Workshop.
+description: Test, package, and publish a Brotato mod — validate the manifest and mod references, build and verify the zip, run the recovered project in an isolated profile with a content smoke check and a gameplay playtest, import CSVs, test the packaged Workshop loop, read modloader.log/godot.log, and upload. Use when packaging a mod, debugging why it does not load, verifying content or extension targets, reproducing a crash that only happens in a live run, or publishing to Steam Workshop.
 ---
 
 # Brotato Test & Publish
@@ -8,9 +8,13 @@ description: Test, package, and publish a Brotato mod — validate the manifest 
 Test the mod the way players will run it, then publish it. The editor loop hides zip-layout and
 `.import` bugs; an un-isolated launch can write to the real save profile.
 
+Porting an existing mod? Start with the `brotato-porting` skill for the source/target inventory,
+dependency unbundling, content-registration migration, and runtime API fixes; then use this skill
+for validation, content smoke, gameplay playtests, and packaging.
+
 **No-trust fallback:** if the user or environment won't run scripts from this repository, follow
-the manual validation, zip, launch, import, and smoke-check steps in `scripts/README.md` instead of
-the helper scripts in `scripts/`.
+the manual validation, zip, launch, import, content-smoke, and gameplay-playtest steps in
+`scripts/README.md` instead of the helper scripts in `scripts/`.
 
 ## When to use
 
@@ -18,6 +22,7 @@ the helper scripts in `scripts/`.
 - "Why isn't my mod loading?" / "How do I publish?"
 - A release needs a go/no-go check.
 - You need a runtime proof that content was found/unlocked, or CSVs need importing.
+- A run crashes or logs errors only when summons, clones, projectiles, animations, or item triggers execute.
 
 ## Workflow
 
@@ -44,8 +49,8 @@ bash scripts/validate_mod.sh <mod-folder> --project <recovered project>
 
 `--project`/`-Project` is optional; the script looks for a sibling `.game` or a parent
 `project.godot`. Finish the static list in `references/checklist.md`. A static pass cannot prove
-that extension scripts parse or load against the current game build — the editor and runtime
-smoke test cover that.
+that extension scripts parse or load against the current game build — the editor and the
+smoke/playtest runs cover that.
 
 ### 2. Build the zip
 
@@ -84,26 +89,47 @@ bash scripts/import_assets.sh <workspace> [--no-window]
 `launch_test` creates/uses `<project>/steam_appid.txt` (required: without it Steam's
 `restartAppIfNecessary` relaunches the **installed** game and writes to the real profile), points
 the user-data root at `<workspace>/.tools/test-user`, pre-creates profiles with
-`fullscreen=false`, and starts the recovered project. `--no-window` then works instead of being
-overridden by a saved fullscreen setting. Isolated logs are under
-`<workspace>/.tools/test-user/Brotato/<steamid>/logs/`.
+`fullscreen=false` and volume `0.1` on all four channels, and starts the recovered project.
+`--no-window` then works instead of being overridden by a saved fullscreen setting. Isolated logs
+are under `<workspace>/.tools/test-user/Brotato/logs/` (macOS:
+`<workspace>/.tools/test-user/Library/Application Support/Brotato/logs/`).
 
 Do **not** use `--editor --quit` for the first translation import; Godot 3.6 aborts the scan and no
 `.translation` files are written. `import_assets` opens the editor and polls each CSV's
 `.csv.import` sidecar until its `dest_files` exist, then closes it (or use `--keep-open`). See
 `references/test-automation.md` for flag details and limitations.
 
-**Runtime smoke test.** Copy `references/examples/smoke_test.gd` next to `mod_main.gd` and add the
+**Content smoke test.** Copy `references/examples/smoke_test.gd` next to `mod_main.gd` and add the
 guarded child snippet from `references/test-automation.md` (only active when
 `BROTATO_SMOKE_TEST=1`). It waits for deferred content registration, checks configured item,
 weapon, character and content-set IDs against the live services and unlock arrays, writes
 `.tools/test-results/smoke_test.json`, and quits. Run it with:
 
 ```bash
-python scripts/launch_test.py <workspace> --smoke --no-window
+python  scripts/launch_test.py <workspace> --smoke --no-window
+powershell -ExecutionPolicy Bypass -File scripts/launch_test.ps1 <workspace> -Smoke -NoWindow
+bash    scripts/launch_test.sh <workspace> --smoke --no-window
 ```
 
-Exit 0 requires `"ok": true`; a missing result, timeout, or any failed check exits 1.
+Exit 0 requires `"ok": true`; a missing result, timeout, or any failed check exits 1. This proves
+registration/unlock state only; it does not start a run.
+
+**Gameplay playtest.** Copy `references/examples/playtest.gd` next to `mod_main.gd` and add the
+`BROTATO_PLAYTEST` hook from `references/test-automation.md`. It loads a character and optional
+items/weapons, starts a real run, plays for `--playtest-seconds` (default 12), writes
+`.tools/test-results/playtest.json`, and quits. The launcher scans the run's `godot.log` and
+`modloader.log` for runtime errors and ignores known shutdown-only engine noise. Run it with:
+
+```bash
+python  scripts/launch_test.py <workspace> --playtest --no-window
+powershell -ExecutionPolicy Bypass -File scripts/launch_test.ps1 <workspace> -Playtest -NoWindow
+bash    scripts/launch_test.sh <workspace> --playtest --no-window
+```
+
+Configure the stress scenario in the hook or with `BROTATO_PLAYTEST_CHARACTER`,
+`BROTATO_PLAYTEST_ITEMS`, `BROTATO_PLAYTEST_WEAPONS`, and `BROTATO_PLAYTEST_SECONDS`. Exit 0
+requires `"ok": true`, a completed run, and no unignored error lines. A passing content smoke is
+not runtime proof.
 
 ### 4. Test in the packaged loop
 
@@ -119,6 +145,11 @@ Dependencies fetched into `.deps/` (see `brotato-workspace`) are **editor-only**
 loads subscribed Workshop items, so subscribe to the dependency mods for packaged testing and never
 bundle them in your zip.
 
+The Steam build uses the Steam Workshop path. While that path is enabled it does not load
+`mods_unpacked` or a local `<install>\mods` directory. For a pre-publish test, put the zip in any
+already-subscribed Workshop item folder and remove it afterwards; the loader mounts every zip in a
+subscribed folder. That is a test shortcut, not a distribution method.
+
 Launch from Steam and read `%APPDATA%\Brotato\logs\modloader.log`:
 
 ```
@@ -132,8 +163,10 @@ No `FATAL`/`ERROR` from `ModLoader:*`; check `godot.log` for script-parse errors
 ### 5. Runtime verification
 
 - Always start a **fresh run** after changing the mod set.
-- Use the isolated launch/smoke test above; if you launch manually, enable
-  `DebugService → Disable Saving` first.
+- Use the isolated launcher above (`--smoke` for content registration, `--playtest` for a live
+  run); if you launch manually, enable `DebugService → Disable Saving` first.
+- A passing content smoke does not prove a run works. Run the playtest with the custom
+  character/items/weapons that trigger the changed runtime code, and inspect both logs.
 - Content is reachable via DebugService (`Add All Items` / `Add All Weapons`, `Debug Items` /
   `Debug Weapons`) and the smoke result.
 - Settings file created with your defaults (if config is used); config paths are under the active
@@ -160,24 +193,33 @@ Use `references/troubleshooting.md` (failure mode → log line → fix). Quick h
 | missing textures | `.import` entries not in the zip; run `build_mod` |
 | CSV translations missing | use `import_assets`; do not rely on `--editor --quit` |
 | editor launch restarts the real game | missing `steam_appid.txt`; use `launch_test` |
-| packaged run writes real saves | editor loop only; test `--smoke` in the isolated profile first |
+| packaged run writes real saves | editor loop only; test `--smoke` / `--playtest` in the isolated profile first |
+| content smoke passes but a live run logs errors | run a `--playtest` that includes the custom character/items/weapons; fix the runtime path and rerun both modes |
+| playtest has no result | add the `BROTATO_PLAYTEST` hook, or fix the configured character/item/weapon ids |
+| playtest log scan reports only `Condition "_first != nullptr"` / `MemoryPool` lines | these are engine shutdown noise; the launcher ignores them, so look for the remaining error lines |
+| Steam build ignores `mods_unpacked` or local mods | its Steam Workshop path is enabled; test zips in a subscribed Workshop folder |
 | crash continuing a run | fresh run after changing mods |
 | settings tab missing | ModOptions not ready when registering; try both mod ids |
 
 ## Logs and flags
 
-- Isolated test logs: `<workspace>/.tools/test-user/Brotato/<steamid>/logs/` (macOS path uses
+- Isolated test logs: `<workspace>/.tools/test-user/Brotato/logs/` (macOS path uses
   `Library/Application Support`).
 - Real-profile logs: `%APPDATA%\Brotato\logs\modloader.log`, `%APPDATA%\Brotato\logs\godot.log`.
-- Flags: `--no-window` (with an isolated profile), `--mods-path=<dir>`, `--configs-path=<dir>`,
+- Launcher modes: `--smoke` (content registration) and `--playtest` (live run with log scan);
+  `--playtest-seconds` changes the run duration. Details are in `references/test-automation.md`.
+- Godot flags: `--no-window` (with an isolated profile), `--mods-path=<dir>`, `--configs-path=<dir>`,
   `--disable-mods`, `-v`/`-vv`/`-vvv`, `--log-ignore=<a,b>`.
 
 ## References
 
 - `references/checklist.md` — full static / runtime / publish-readiness checklist.
 - `references/troubleshooting.md` — failure mode → log line → fix table and launch flags.
-- `references/test-automation.md` — isolated launch, smoke test, translation import details.
-- `references/examples/smoke_test.gd` — runtime smoke helper to copy into the mod.
+- `references/test-automation.md` — isolated launch, content smoke and gameplay playtest details,
+  and translation import.
+- `references/examples/README.md` — both test helpers at a glance.
+- `references/examples/smoke_test.gd` — content-smoke helper to copy into the mod.
+- `references/examples/playtest.gd` — gameplay-playtest helper to copy into the mod.
 - `scripts/validate_manifest.{py,ps1,sh}` — manifest validators.
 - `scripts/validate_mod.{py,ps1,sh}` — res://, extension target, asset/CSV sidecar, import-cache checks.
 - `scripts/build_mod.{py,ps1,sh}` — zip builder with layout/import verification.

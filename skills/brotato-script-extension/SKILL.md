@@ -85,6 +85,7 @@ Use `CrashReporter.VERSION` to select an extension tree per game version (`legac
 - `modloader.log` contains `Installing script extension: <vanilla path> <- <extension path>`.
 - The behaviour changes in-game and vanilla paths still work when your flag is off.
 - `godot.log` has no parse errors attributed to your scripts.
+- For paths exercised only during a run, use `brotato-test-and-publish`'s `launch_test --playtest`; `--smoke` only checks content registration/unlock state.
 
 ## References
 

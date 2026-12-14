@@ -42,6 +42,9 @@ re-verifies its `mods-unpacked/<id>/…` and `.import/` entries.
 - [ ] No `FATAL`/`ERROR` from `ModLoader:*` in `modloader.log`.
 - [ ] `godot.log` has no script-parse errors attributable to your files.
 - [ ] `launch_test --smoke` exits 0 and `.tools/test-results/smoke_test.json` has `"ok": true`; configured items/weapons/characters were found and unlocked.
+- [ ] For runtime-only code paths (summons, clones, projectiles, animations, item triggers, structures), `launch_test --playtest` exits 0 with `.tools/test-results/playtest.json` containing `"ok": true`.
+- [ ] The playtest scenario includes the custom character/items/weapons that exercise the changed code; a base character alone is not enough.
+- [ ] The playtest's log scan reports no unignored `SCRIPT ERROR` / `ERROR` / `FATAL` lines; known engine shutdown messages are ignored.
 - [ ] Content appears via DebugService: `Add All Items` / `Add All Weapons`, or `Debug Items` / `Debug Weapons`.
 - [ ] With settings: `%APPDATA%\Brotato\configs\<mod id>\default.json` (or the isolated equivalent) was created and contains your defaults.
 - [ ] A fresh run starts without crashing, and an elite wave can be forced (`Spawn Specific Elite`) if relevant.

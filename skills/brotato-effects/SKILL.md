@@ -101,6 +101,7 @@ Local example: `references/examples/custom_effect_example.gd` (+ `.tres`) shows 
 - Grep the key across `res://singletons/` and `res://effects/`; if nothing reads it, it does nothing.
 - DebugService → `Add All Items` / `Debug Items`, then hover the item and read the tooltip.
 - For weapons, check the stats tooltip reflects `scaling_stats`.
+- For custom `Effect` behavior that only runs during gameplay (summons, triggered effects, runtime state), use `brotato-test-and-publish`'s `launch_test --playtest`; `--smoke` only checks content registration/unlock state.
 
 ## Pitfalls
 

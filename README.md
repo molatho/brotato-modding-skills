@@ -22,12 +22,13 @@ npx skills add molatho/brotato-modding-skills --skill brotato-script-extension -
 | `brotato-workspace` | Opt-in workspace layout: `.game/` project, `mods-unpacked/` sources, `.import/` staging, `.tools/` toolchain, `dist/` zips; git-cloned dependency mods linked into `mods-unpacked/` |
 | `brotato-mod-setup` | Bootstrap tools (Steam library discovery, pinned/verified GodotSteam + GDRE), copy `steam_data.json`/`steam_appid.txt`, recover `Brotato.pck`, boot the project |
 | `brotato-mod-skeleton` | Scaffold a mod: `manifest.json` rules, `mod_main.gd`, dependency + zip layout |
+| `brotato-porting` | Port an existing mod to the current game build: inventory, unbundle dependencies, migrate ContentLoader to NewContentLoader, update runtime APIs, verify |
 | `brotato-script-extension` | Patch vanilla behaviour with `extends "res://…"` extensions |
 | `brotato-content-authoring` | Add items, weapons (4-tier chains), characters; set-based registration, ContentLoader/NewContentLoader, character-body extensions |
 | `brotato-effects` | Author effects from the vanilla key registry, or a custom `Effect` subclass |
 | `brotato-ui-modding` | Inject nodes/tabs into vanilla menus; restyle tooltips and labels |
 | `brotato-mod-settings` | `config_schema` + `ModLoaderConfig`, and ModOptions tab registration (ModOptions recommended for player-facing settings) |
-| `brotato-test-and-publish` | Validate references/imports, build the zip, isolated test launches + smoke tests, CSV import, packaged loop, publish |
+| `brotato-test-and-publish` | Validate references/imports, build the zip, isolated test launches with content smoke and gameplay playtest modes, CSV import, packaged loop, publish |
 
 ## Layout
 
@@ -54,7 +55,7 @@ agent's environment:
 - `validate_manifest.{py,ps1,sh}` — loader-rule manifest validation (in `brotato-mod-skeleton` and duplicated in `brotato-test-and-publish`)
 - `validate_mod.{py,ps1,sh}` — res:// reference/extension target, asset/CSV sidecar, and import-cache checks
 - `build_mod.{py,ps1,sh}` — zip builder that adds referenced `.import/` cache files and verifies the packaged layout
-- `launch_test.{py,ps1,sh}` — isolated-profile test launcher (creates `steam_appid.txt`, fullscreen-safe settings, optional smoke mode)
+- `launch_test.{py,ps1,sh}` — isolated-profile test launcher (creates `steam_appid.txt`, fullscreen/low-volume settings, content-smoke and gameplay-playtest modes, log scanning)
 - `import_assets.{py,ps1,sh}` — editor-based CSV translation import waiter
 - `bootstrap_tools.{py,ps1,sh}` — Steam library discovery + pinned/checksummed GDRE/GodotSteam download, extraction, `steam_data.json`/`steam_appid.txt` copy
 - `workspace.{py,ps1,sh}` — opt-in workspace layout, editor links, dependency cloning/linking, import staging

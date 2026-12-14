@@ -3,18 +3,30 @@
 
 Usage:
     launch_test.py [workspace] [--project DIR] [--godot PATH] [--no-window]
-                   [--smoke] [--smoke-out FILE] [--timeout SECONDS]
+                   [--smoke] [--smoke-out FILE]
+                   [--playtest] [--playtest-seconds SECONDS] [--playtest-out FILE]
+                   [--timeout SECONDS]
 
 Isolation:
     The child process gets APPDATA (Windows) / XDG_DATA_HOME (Linux) / HOME
     (macOS) pointed at <workspace>/.tools/test-user, so the game's user://
     (saves, settings, logs, mod configs) is not the real profile. Settings for
-    every known Steam user id are pre-created with fullscreen=false.
+    every known Steam user id are pre-created with fullscreen=false and volume
+    0.1 on all channels.
 
 Smoke mode:
     Sets BROTATO_SMOKE_TEST=1 and BROTATO_SMOKE_TEST_OUT=<file>; the mod's smoke
     helper (see references/examples/smoke_test.gd) writes a JSON result and
     quits. Without the helper this waits until the timeout and fails.
+
+Playtest mode:
+    Sets BROTATO_PLAYTEST=1, BROTATO_PLAYTEST_OUT=<file>, and
+    BROTATO_PLAYTEST_SECONDS=<seconds>; the playtest helper (see
+    references/examples/playtest.gd) starts a real run, lets it play, writes a
+    JSON result, and quits. After the process exits the current godot.log and
+    modloader.log are scanned for runtime errors (shutdown-only engine noise is
+    ignored). Without the helper or its hook this waits until the timeout and
+    fails.
 
 Exit codes: 0 success, 1 validation/test failure, 2 usage/IO error.
 """
@@ -26,9 +38,22 @@ import subprocess
 import sys
 from pathlib import Path
 
-SETTINGS_JSON = '{"current_profile_id":0,"settings":{"fullscreen":false}}\n'
+SETTINGS_JSON = (
+    '{"current_profile_id":0,"settings":{"fullscreen":false,'
+    '"volume":{"ambient":0.1,"master":0.1,"music":0.1,"sound":0.1}}}\n'
+)
 SMOKE_ENV = "BROTATO_SMOKE_TEST"
 SMOKE_OUT_ENV = "BROTATO_SMOKE_TEST_OUT"
+PLAYTEST_ENV = "BROTATO_PLAYTEST"
+PLAYTEST_OUT_ENV = "BROTATO_PLAYTEST_OUT"
+PLAYTEST_SECONDS_ENV = "BROTATO_PLAYTEST_SECONDS"
+PLAYTEST_DEFAULT_SECONDS = 12
+IGNORED_LOG_FRAGMENTS = (
+    'Condition "_first != nullptr" is true.',
+    "ObjectDB instances leaked at exit",
+    "Resources still in use at exit",
+    "There are still MemoryPool allocs in use at exit",
+)
 
 
 def detect_platform():
@@ -153,16 +178,68 @@ def write_test_profiles(test_user, platform_name):
     return created
 
 
+def resolve_workspace_path(workspace, value, default_rel):
+    path = Path(value).expanduser() if value else workspace / default_rel
+    if not path.is_absolute():
+        path = workspace / path
+    return path.resolve()
+
+
+def newest_log(test_user, name):
+    candidates = []
+    try:
+        candidates = [path for path in test_user.rglob(name) if path.is_file()]
+    except OSError:
+        pass
+    if not candidates:
+        return None
+    return max(candidates, key=lambda path: path.stat().st_mtime)
+
+
+def scan_playtest_logs(test_user):
+    logs = []
+    errors = []
+    for name in ("godot.log", "modloader.log"):
+        path = newest_log(test_user, name)
+        if path is None:
+            continue
+        logs.append(path)
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as exc:
+            errors.append("%s: cannot read: %s" % (name, exc))
+            continue
+        for line in lines:
+            if name == "modloader.log":
+                is_error = re.search(r"(^|\s)(ERROR|FATAL)\b", line) is not None
+            else:
+                is_error = line.startswith(("SCRIPT ERROR:", "Parse Error:", "ERROR:", "FATAL"))
+            if not is_error:
+                continue
+            if any(fragment in line for fragment in IGNORED_LOG_FRAGMENTS):
+                continue
+            errors.append("%s: %s" % (name, line))
+    return logs, errors
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Launch the recovered Brotato project in an isolated test profile.")
     parser.add_argument("workspace", nargs="?", default=".", help="workspace root (default: .)")
     parser.add_argument("--project", default="", help="recovered project folder (default: <workspace>/.game)")
     parser.add_argument("--godot", default="", help="GodotSteam editor executable")
     parser.add_argument("--no-window", action="store_true", help="pass --no-window (headless-style run)")
-    parser.add_argument("--smoke", action="store_true", help="enable BROTATO_SMOKE_TEST and expect a result file")
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument("--smoke", action="store_true", help="enable BROTATO_SMOKE_TEST and expect a content result file")
+    mode_group.add_argument("--playtest", action="store_true", help="enable BROTATO_PLAYTEST and expect a gameplay result plus clean logs")
     parser.add_argument("--smoke-out", default="", help="smoke result JSON path (default: <workspace>/.tools/test-results/smoke_test.json)")
-    parser.add_argument("--timeout", type=int, default=0, help="kill after N seconds (smoke mode defaults to 60)")
+    parser.add_argument("--playtest-seconds", type=int, default=PLAYTEST_DEFAULT_SECONDS, help="gameplay run duration in seconds (default: 12)")
+    parser.add_argument("--playtest-out", default="", help="playtest result JSON path (default: <workspace>/.tools/test-results/playtest.json)")
+    parser.add_argument("--timeout", type=int, default=0, help="kill after N seconds (smoke mode defaults to 60; playtest mode to seconds + 30)")
     args = parser.parse_args(argv)
+
+    if args.playtest and args.playtest_seconds < 1:
+        print("ERROR: --playtest-seconds must be at least 1")
+        return 2
 
     platform_name = detect_platform()
     if platform_name is None:
@@ -207,8 +284,7 @@ def main(argv=None):
 
     result_path = None
     if args.smoke:
-        result_file = Path(args.smoke_out).expanduser() if args.smoke_out else workspace / ".tools" / "test-results" / "smoke_test.json"
-        result_path = result_file.resolve()
+        result_path = resolve_workspace_path(workspace, args.smoke_out, Path(".tools") / "test-results" / "smoke_test.json")
         result_path.parent.mkdir(parents=True, exist_ok=True)
         if result_path.exists():
             try:
@@ -220,6 +296,20 @@ def main(argv=None):
         env[SMOKE_OUT_ENV] = str(result_path)
         if args.timeout == 0:
             args.timeout = 60
+    elif args.playtest:
+        result_path = resolve_workspace_path(workspace, args.playtest_out, Path(".tools") / "test-results" / "playtest.json")
+        result_path.parent.mkdir(parents=True, exist_ok=True)
+        if result_path.exists():
+            try:
+                result_path.unlink()
+            except OSError as exc:
+                print("ERROR: cannot remove old playtest result: %s" % exc)
+                return 2
+        env[PLAYTEST_ENV] = "1"
+        env[PLAYTEST_OUT_ENV] = str(result_path)
+        env[PLAYTEST_SECONDS_ENV] = str(args.playtest_seconds)
+        if args.timeout == 0:
+            args.timeout = args.playtest_seconds + 30
 
     command = [str(godot), "--path", str(project)]
     if args.no_window:
@@ -231,10 +321,12 @@ def main(argv=None):
     print("profiles: %s" % ", ".join(profiles))
     if args.smoke:
         print("smoke result: %s" % result_path)
+    elif args.playtest:
+        print("playtest result: %s" % result_path)
     if platform_name == "macos":
-        print("logs: %s/Library/Application Support/Brotato/<steamid>/logs/" % test_user)
+        print("logs: %s/Library/Application Support/Brotato/logs/" % test_user)
     else:
-        print("logs: %s/Brotato/<steamid>/logs/" % test_user)
+        print("logs: %s/Brotato/logs/" % test_user)
 
     try:
         process = subprocess.Popen(command, cwd=str(project), env=env)
@@ -273,6 +365,40 @@ def main(argv=None):
             return 1
         print("SMOKE: %s" % json.dumps(result, indent=2))
         if result.get("ok") is True:
+            return 0
+        return 1
+
+    if args.playtest:
+        result_ok = False
+        if not result_path.is_file():
+            print("PLAYTEST FAIL: no result file written (timed_out=%s, exit=%s)" % (timed_out, process.returncode))
+        else:
+            try:
+                result = json.loads(result_path.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError) as exc:
+                print("PLAYTEST FAIL: cannot read result: %s" % exc)
+            else:
+                print("PLAYTEST: %s" % json.dumps(result, indent=2))
+                result_ok = result.get("ok") is True
+                if not result_ok:
+                    print("PLAYTEST FAIL: result ok is not true")
+
+        logs, errors = scan_playtest_logs(test_user)
+        if logs:
+            print("PLAYTEST logs: %s" % ", ".join(str(path) for path in logs))
+        else:
+            print("PLAYTEST FAIL: no godot.log or modloader.log under %s" % test_user)
+        if errors:
+            print("PLAYTEST LOG ERRORS (%d):" % len(errors))
+            for line in errors:
+                print("  " + line)
+        elif logs:
+            print("PLAYTEST logs clean")
+
+        if timed_out:
+            print("PLAYTEST FAIL: timed out")
+        if result_ok and not timed_out and logs and not errors:
+            print("PLAYTEST OK")
             return 0
         return 1
 

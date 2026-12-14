@@ -31,6 +31,8 @@ Registration is code and easy to get subtly wrong. Unless the mod adds just one 
 
 **No-framework registration** (no dependency) is still fine for a single resource when a framework is overkill; that is the minimal set-based recipe in step 4 below.
 
+**Migrating an existing ContentLoader pack?** Use the `brotato-porting` skill for the framework migration and bundled-dependency cleanup; do not layer NewContentLoader on top of old bundled loader copies.
+
 ## Workflow
 
 ### 1. Choose the content type and copy the vanilla shape
@@ -128,6 +130,7 @@ traps are in `references/registration.md`; the complete example is
 - DebugService → `Add All Items` / `Add All Weapons`, or `Debug Items` / `Debug Weapons` → the content is there.
 - Fresh run starts clean; shop shows the content.
 - `modloader.log` has no errors.
+- For runtime-only content behavior (summons, clones, item triggers, custom effects), run `brotato-test-and-publish`'s `launch_test --playtest`; the content smoke only proves registration/unlock state.
 
 ## Invariants
 

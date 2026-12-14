@@ -26,12 +26,13 @@ Then state where they seem to be and give 1–3 next steps. Don't ask them to re
 | `brotato-workspace` | Starting a workspace, choosing a folder structure, adding a dependency mod (ContentLoader etc.) | Opt-in layout: `.game/`, `mods-unpacked/`, `.deps/`, `.tools/`, `.import/`, `dist/`, marker `.brotato.json`; links; git-cloned dependency mods |
 | `brotato-mod-setup` | New to modding, Godot/Steam errors, missing tools, need the recovered game project | Self-contained bootstrap (Steam library discovery, pinned/verified GodotSteam + GDRE, `.tools/`, `steam_data.json`, `steam_appid.txt`), recovery into `.game/`, editor verification |
 | `brotato-mod-skeleton` | Creating a mod or fixing `manifest.json` / `mod_main.gd` / folder naming | Valid mod shell, dependencies, translations scaffolding, zip layout, manifest validation |
+| `brotato-porting` | Porting an existing mod to a newer game build, replacing ContentLoader with NewContentLoader, or fixing a mod that broke after an update | Migration inventory, bundled-dependency cleanup, content-registration migration, API delta fixes, content/runtime verification |
 | `brotato-script-extension` | Changing existing game behaviour (mechanics, singletons, menus) | Scripts that `extends "res://…"`; the only patching mechanism (no hook API) |
 | `brotato-content-authoring` | Adding items, weapons, characters, stats, sets, content packs | `.tres` chains, set-based registration (`ItemSetData` + `UpdateData`), ContentLoader/NewContentLoader frameworks, character-body extensions |
 | `brotato-effects` | Choosing/writing item/weapon/character effects and tooltips | Existing effect keys or custom `Effect` subclasses; effect `.tres` |
 | `brotato-ui-modding` | Tooltips, menus, HUD widgets, new tabs; text/BBCode/translations | UI injection recipes and text guidance |
 | `brotato-mod-settings` | Options, a settings tab, persisted config | `config_schema` + `ModLoaderConfig`, ModOptions registration |
-| `brotato-test-and-publish` | Validation, building, isolated test launches, smoke tests, CSV import, packaged loop, publishing | `validate_mod`, `build_mod`, `launch_test`, `import_assets`, smoke test, log reading, checklist, Workshop upload |
+| `brotato-test-and-publish` | Validation, building, isolated test launches, content smoke and gameplay playtests, CSV import, packaged loop, publishing | `validate_mod`, `build_mod`, `launch_test --smoke/--playtest`, `import_assets`, log reading, checklist, Workshop upload |
 | `brotato-modding-guide` | Orientation, "which skill?", "what next?" | Routes to the skill above |
 
 If one of these skills is not installed, install it with:
@@ -51,6 +52,7 @@ Encourage these established mods instead of re-implementing their job:
 - Check each dependency's `compatible_game_version` in its manifest before adopting it.
 - **Where they don't fit, don't add them:** a mod with no player-facing settings or only one trivial content resource does not need ModOptions or a content framework. Use zero dependencies when that is simpler.
 - Guidance by topic lives in `brotato-mod-settings` (ModOptions), `brotato-content-authoring` (ContentLoader / NewContentLoader), `brotato-mod-skeleton` (declaring dependencies), `brotato-workspace` (fetching/linking them).
+- **Porting a ContentLoader-based mod?** Use `brotato-porting` for the NCL migration and bundled-dependency cleanup; do not layer NCL on top of the old bundled loader copies.
 
 ## 3. Roadmap: idea → published mod
 
@@ -58,7 +60,9 @@ Encourage these established mods instead of re-implementing their job:
 2. **Toolchain and recovered game** — `brotato-mod-setup`: run the bootstrap helper (Steam library search, verified pinned GodotSteam + GDRE into `.tools/`, `steam_data.json` + `steam_appid.txt` into `.game/`), recover `Brotato.pck` into `.game/`, verify F5.
 3. **Mod shell** — `brotato-mod-skeleton`: pick `<namespace>-<name>` (check both parts against `^[A-Za-z0-9_]{3,}$` *before* asking), create `manifest.json`, `mod_main.gd`, `extensions/`.
 4. **The actual feature** — one or more of content authoring, effects, script extension, UI, settings. Content registration is set-based (`ItemSetData` + `UpdateData`) and deferred from `_ready()`, never direct `ItemService` appends from `_init()`.
-5. **Test, then package** — `brotato-test-and-publish`: `validate_manifest` + `validate_mod`, `build_mod`, isolated `launch_test` (optionally `--smoke`), `import_assets` for CSV translation scans, packaged loop (zip in a subscribed Workshop folder) before publishing.
+5. **Test, then package** — `brotato-test-and-publish`: `validate_manifest` + `validate_mod`, `build_mod`, isolated `launch_test` (content `--smoke`; gameplay `--playtest` when custom runtime code is involved), `import_assets` for CSV translation scans, packaged loop (zip in a subscribed Workshop folder) before publishing.
+
+**Porting an existing mod instead?** Start with `brotato-porting`: inventory the source mod, unbundle its dependencies, migrate its content registration and runtime APIs, then hand off to `brotato-test-and-publish` for content smoke, gameplay playtest, and packaging. `brotato-porting` covers old ContentLoader packs and packaged copies of modified dependencies.
 
 Dependencies (e.g. ContentLoader) are handled by `brotato-workspace` (`deps add`); they are git-cloned to `.deps/` and linked into `mods-unpacked/` for the editor, never copied into your mod or committed. For packaged testing the Steam build loads subscribed Workshop mods, so subscribe to dependencies there.
 
@@ -70,6 +74,8 @@ Dependencies (e.g. ContentLoader) are handled by `brotato-workspace` (`deps add`
 | "Do I need a folder structure?", "Where should files go?" | `brotato-workspace` |
 | "Install Godot / download tools / Steam library on D: / the game won't open / Steam errors / which Godot version?" | `brotato-mod-setup` |
 | "Create a new mod", "write a manifest", "mod doesn't load" | `brotato-mod-skeleton` (then `brotato-test-and-publish` for load errors) |
+| "Port my old mod to 1.2.0.6", "it broke after a game update", "replace ContentLoader with NewContentLoader" | `brotato-porting` |
+| "It crashes or logs errors only once a run starts", "summon/clone/projectile errors" | `brotato-test-and-publish` (gameplay `--playtest`) |
 | "Change how X behaves", "patch a function", "hook into…" | `brotato-script-extension` |
 | "Add a weapon / item / character", "my content doesn't appear" | `brotato-content-authoring` (set-based registration; prefers ContentLoader/NewContentLoader) + `brotato-effects` for the effects |
 | "My character still looks like a potato" / character preview art | `brotato-content-authoring` (its character-visuals reference; player + character-panel extensions) |
@@ -78,7 +84,7 @@ Dependencies (e.g. ContentLoader) are handled by `brotato-workspace` (`deps add`
 | "Add a tooltip / menu tab / HUD widget" | `brotato-ui-modding` |
 | "Add options / a settings tab / remember a setting" | `brotato-mod-settings` (use ModOptions; and `brotato-ui-modding` if it needs a custom page) |
 | "Use ContentLoader / a dependency mod / X requires Y" | `brotato-workspace` (`deps add`) plus `brotato-content-authoring` for the framework style |
-| "Zip / .import / validate references / smoke test / CSV import / test in the real game / publish to Workshop" | `brotato-test-and-publish` |
+| "Zip / .import / validate references / content smoke or gameplay playtest / CSV import / test in the real game / publish to Workshop" | `brotato-test-and-publish` |
 | "It works in the editor but not when packaged" | `brotato-test-and-publish` (packaged loop) |
 | "Is Brotato Godot 4?" | `brotato-mod-setup` |
 
@@ -97,6 +103,11 @@ Dependencies (e.g. ContentLoader) are handled by `brotato-workspace` (`deps add`
 **Add a settings tab**
 1. `brotato-mod-skeleton`; 2. fetch ModOptions (`dami-ModOptions`) with `brotato-workspace` `deps add` and declare it; 3. `brotato-mod-settings` for the schema and ModOptions registration; 4. `brotato-ui-modding` if the page needs custom UI; 5. `brotato-test-and-publish`.
 
+**Port an existing mod**
+1. If there is no workspace/project yet, `brotato-workspace` → `brotato-mod-setup`.
+2. `brotato-porting` for the source/target inventory, dependency unbundling, content-registration migration, and runtime API fixes.
+3. `brotato-test-and-publish` for static validation, content smoke, gameplay playtest, and the packaged loop.
+
 **Add a dependency mod (e.g. ContentLoader)**
 1. `brotato-workspace` — `deps add <git-url>` (records the URL in `.brotato.json`, clones to `.deps/`, links mod folders into `mods-unpacked/`) and resolve its required dependencies (ContentLoader needs Brotils).
 2. Declare the dependency in your own mod's `manifest.json`; do not bundle it.
@@ -112,6 +123,7 @@ Dependencies (e.g. ContentLoader) are handled by `brotato-workspace` (`deps add`
 - A mod zip's root holds `mods-unpacked/<namespace>-<name>/` plus `.import/` for its own assets; dependencies are not bundled.
 - Workspace layout is opt-in and recorded in `.brotato.json`; own mods are under `mods-unpacked/`, dependencies under `.deps/` linked in, editor link `.game/mods-unpacked`.
 - Always start a **fresh run** after changing the mod set. Test launches should use the isolated profile (`launch_test`); when launching manually use `DebugService → Disable Saving`.
+- The content smoke (`launch_test --smoke`) checks registration/unlock state only. The gameplay playtest (`launch_test --playtest`) starts a real run and scans logs for runtime errors; use it for summons, clones, projectiles, animation tracks, and item triggers.
 - Never distribute the decompiled game or dependency mods.
 
 ## 7. How to answer

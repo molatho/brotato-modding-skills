@@ -6,7 +6,7 @@
 |---|---|
 | Mod loader | `%APPDATA%\Brotato\logs\modloader.log` |
 | Godot errors / stack traces | `%APPDATA%\Brotato\logs\godot.log` |
-| Isolated test-run logs | `<workspace>/.tools/test-user/Brotato/<steamid>/logs/` (macOS: `Library/Application Support`) |
+| Isolated test-run logs | `<workspace>/.tools/test-user/Brotato/logs/` (macOS: `<workspace>/.tools/test-user/Library/Application Support/Brotato/logs/`) |
 | Game output in-game | the editor's Debugger / Stack Trace when running from source |
 
 `modloader.log` prints the resolved workshop path, every zip it mounted, the load order, every script extension installed, and the reason a mod was rejected. Grep it for `FATAL`, `ERROR`, `SUCCESS`, `Initializing ->`, `Installing script extension`.
@@ -31,6 +31,10 @@
 | Launching the editor binary restarts the real game | `Restarting game over Steam...` | `steam_appid.txt` is missing from the project root; use `launch_test`, which creates it. |
 | Real save/profile changed by a test | — | You launched without isolation; use `launch_test` (`APPDATA`/`XDG_DATA_HOME` → `.tools/test-user`). |
 | Crash when continuing a run | — | Start a **fresh run** after changing the mod set. |
+| Content smoke passes, but a live run logs errors | `SCRIPT ERROR: …` or `ERROR: Invalid …` only after the run starts | Run `launch_test --playtest` with the custom character/items/weapons that reach the changed code; fix the runtime path and rerun both modes. |
+| Playtest has no result | `PLAYTEST FAIL: no result file written` | Add the `BROTATO_PLAYTEST` hook, or fix the configured character/item/weapon ids; the helper can also reject missing ids in its result. |
+| Playtest reports only shutdown messages | `Condition "_first != nullptr"` / `MemoryPool` / resource cleanup at exit | These are known engine shutdown noise and are ignored; look for any remaining error lines. |
+| Steam build ignores `mods_unpacked` or a local mods folder | no mod init line | Its Steam Workshop path is enabled; test zips in a subscribed Workshop item folder. |
 | Settings tab missing | (no error) | ModOptions not ready when you registered (use `_ready()` + deferred + retry); wrong node path (`dami-` vs `Oudstand-`); dependency not subscribed. |
 | Settings changed but UI stale | — | `set_value()` does not refresh the widget; re-set the control with signals blocked. |
 | "My character doesn't appear" | — | `unlocked_by_default = false` hides it until a challenge unlock; set `true`. |
@@ -52,6 +56,6 @@
 ## Iterate quickly
 
 - **Editor loop**: F5 with unpacked `mods-unpacked/`; DebugService for injected items/weapons, starting wave/gold, instant waves, no enemies.
-- **Automated editor loop**: `launch_test` in an isolated profile, optionally `--smoke`; `import_assets` for CSV translation import.
+- **Automated editor loop**: `launch_test` in an isolated profile, optionally `--smoke` for content and `--playtest` for a live run; `import_assets` for CSV translation import.
 - **Packaged loop**: same zip into the subscribed workshop content folder, launch from Steam, read `modloader.log`.
 - Always check `modloader.log` for the extension install lines before assuming your code is not running.
