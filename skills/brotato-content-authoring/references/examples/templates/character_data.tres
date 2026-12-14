@@ -1,0 +1,27 @@
+[gd_resource type="Resource" load_steps=4 format=2]
+
+[ext_resource path="res://items/characters/character_data.gd" type="Script" id=1]
+[ext_resource path="res://items/global/effect.gd" type="Script" id=2]
+
+[sub_resource type="Resource" id=1]
+script = ExtResource( 2 )
+key = "stat_max_hp"
+text_key = ""
+value = 5
+custom_key = ""
+storage_method = 0
+effect_sign = 3
+custom_args = [  ]
+
+[resource]
+script = ExtResource( 1 )
+my_id = "character_my_character"
+unlocked_by_default = true
+can_be_looted = true
+name = "CHARACTER_MY_CHARACTER"
+tier = 0
+value = 1
+effects = [ SubResource( 1 ) ]
+starting_weapons = [  ]
+starting_items = [  ]
+wanted_tags = [  ]

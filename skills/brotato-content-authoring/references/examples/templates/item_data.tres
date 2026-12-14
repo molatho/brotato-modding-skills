@@ -1,0 +1,25 @@
+[gd_resource type="Resource" load_steps=3 format=2]
+
+[ext_resource path="res://items/global/item_data.gd" type="Script" id=1]
+[ext_resource path="res://items/global/effect.gd" type="Script" id=2]
+
+[sub_resource type="Resource" id=1]
+script = ExtResource( 2 )
+key = "stat_max_hp"
+text_key = ""
+value = 8
+custom_key = ""
+storage_method = 0
+effect_sign = 3
+custom_args = [  ]
+
+[resource]
+script = ExtResource( 1 )
+my_id = "item_my_thing"
+unlocked_by_default = true
+can_be_looted = true
+name = "ITEM_MY_THING"
+tier = 1
+value = 45
+effects = [ SubResource( 1 ) ]
+tags = [ "stat_max_hp" ]

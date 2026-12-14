@@ -1,0 +1,16 @@
+[gd_resource type="Resource" load_steps=3 format=2]
+
+[ext_resource path="res://items/global/weapon_data.gd" type="Script" id=1]
+[ext_resource path="res://mods-unpacked/MyName-CoolThing/content/weapons/my_weapon/1/my_weapon_stats.tres" type="Resource" id=2]
+
+[resource]
+script = ExtResource( 1 )
+my_id = "weapon_my_weapon_1"
+unlocked_by_default = true
+can_be_looted = true
+name = "WEAPON_MY_WEAPON"
+tier = 0
+value = 15
+weapon_id = "weapon_my_weapon"
+type = 0
+stats = ExtResource( 2 )

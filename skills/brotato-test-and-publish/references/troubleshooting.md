@@ -1,0 +1,57 @@
+# Troubleshooting — failure mode to fix
+
+## Where to look first
+
+| Log | Path |
+|---|---|
+| Mod loader | `%APPDATA%\Brotato\logs\modloader.log` |
+| Godot errors / stack traces | `%APPDATA%\Brotato\logs\godot.log` |
+| Isolated test-run logs | `<workspace>/.tools/test-user/Brotato/<steamid>/logs/` (macOS: `Library/Application Support`) |
+| Game output in-game | the editor's Debugger / Stack Trace when running from source |
+
+`modloader.log` prints the resolved workshop path, every zip it mounted, the load order, every script extension installed, and the reason a mod was rejected. Grep it for `FATAL`, `ERROR`, `SUCCESS`, `Initializing ->`, `Installing script extension`.
+
+## Failure modes
+
+| Symptom | Likely log line | Fix |
+|---|---|---|
+| Mod never initialises | `Mod directory name "x" does not match the data in manifest.json. Expected "namespace-name"` | Rename the folder to `namespace-name`. |
+| Mod rejected | `Invalid name or namespace` / `Invalid semantic version` | Fix the manifest identity/version fields; run the manifest validator. |
+| Mod rejected | `… is missing a required file: …/mod_main.gd` | Add `mod_main.gd` (and `manifest.json`). |
+| Zip does nothing | `does not have the correct file structure` | Zip root must contain `mods-unpacked/<id>/…`; check you did not zip the parent folder. |
+| Zip not seen at all | (no line) | In the Steam build the folder name must be a subscribed workshop id; a folder called `test` is skipped. Use the packaged loop. |
+| Extension not applied | `The child script path '…' does not exist` | Install path typo; use `get_unpacked_dir().plus_file(...)`. |
+| Extension has no effect | `Installing script extension` line missing | You never called `install_script_extension` (install in `_init()`), or the `extends "res://…"` target is wrong. |
+| Script error | `godot.log` parse errors | Godot 4 syntax; check `@export`, `await`, typed arrays, `Callable`. |
+| Script pauses | error in `godot.log` | A `yield` inside `_init()`; move deferred work to `_ready()`. |
+| Item/weapon never in shop | (no error) | Register an `ItemSetData` + `UpdateData` (direct `ItemService.*` appends are overwritten by the 1.2.0.6 rebuild), then invalidate caches, `refresh_active_update_data()`, `add_unlocked_by_default()`, and `init_unlocked_pool()`; or `unlocked_by_default = false`; or effect key has no reader. |
+| `null` lookups for content ids | (no error) | Missing `_generate_hashes()` / `my_id_hash` / `weapon_id_hash` at registration. |
+| Missing textures | (no error) | `.import` entries for your own assets are not in the zip; run `build_mod`. |
+| CSV translations never generated | (no error) | Do not use `--editor --quit` for the first scan; run `import_assets` and wait for the `.translation` files listed in the `.csv.import` sidecar. |
+| Launching the editor binary restarts the real game | `Restarting game over Steam...` | `steam_appid.txt` is missing from the project root; use `launch_test`, which creates it. |
+| Real save/profile changed by a test | — | You launched without isolation; use `launch_test` (`APPDATA`/`XDG_DATA_HOME` → `.tools/test-user`). |
+| Crash when continuing a run | — | Start a **fresh run** after changing the mod set. |
+| Settings tab missing | (no error) | ModOptions not ready when you registered (use `_ready()` + deferred + retry); wrong node path (`dami-` vs `Oudstand-`); dependency not subscribed. |
+| Settings changed but UI stale | — | `set_value()` does not refresh the widget; re-set the control with signals blocked. |
+| "My character doesn't appear" | — | `unlocked_by_default = false` hides it until a challenge unlock; set `true`. |
+| Editor works, packaged does not | — | Test the zip path: `.import` packaging, zip layout, workshop folder filter. |
+| Workshop folder ignored | — | `int(folder_name) in steam.getSubscribedItems()` is false. |
+| Bad save data | — | `Unlock All Challenges` in DebugService permanently writes the save; always enable **Disable Saving** first. |
+
+## Useful launch flags
+
+| Flag | Effect |
+|---|---|
+| `--no-window` | run without a window; use with an isolated test profile (`launch_test --no-window`) so the saved fullscreen setting cannot override it |
+| `--mods-path=<dir>` | override the non-workshop mods folder (only effective when workshop path disabled, i.e. editor) |
+| `--configs-path=<dir>` | override `user://configs` |
+| `--disable-mods` | force `enable_mods = false` |
+| `-v` / `-vv` / `-vvv` | log level WARNING / INFO / DEBUG (`--log-warning`, `--log-info`, `--log-debug`) |
+| `--log-ignore=<a,b>` | filter noisy mod names out of the log |
+
+## Iterate quickly
+
+- **Editor loop**: F5 with unpacked `mods-unpacked/`; DebugService for injected items/weapons, starting wave/gold, instant waves, no enemies.
+- **Automated editor loop**: `launch_test` in an isolated profile, optionally `--smoke`; `import_assets` for CSV translation import.
+- **Packaged loop**: same zip into the subscribed workshop content folder, launch from Steam, read `modloader.log`.
+- Always check `modloader.log` for the extension install lines before assuming your code is not running.
