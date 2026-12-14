@@ -27,6 +27,9 @@ Plus the inherited fields, notably `effects` (a character's stat bonuses/penalti
   `res://ui/menus/ingame/character_panel_ui.gd`; the preview must restore the default
   texture when another character is selected. Full recipe and local examples:
   `references/character-visuals.md`.
+- The shadow (`Animation/Shadow` in-game, `Character/Shadow` in the preview) uses the
+  body silhouette texture by default. Swap and restore it together with the body, or the
+  character keeps the potato-shaped shadow.
 - For a larger body, upscale the texture asset; the player `AnimationPlayer` animates
   `Animation/Sprite:scale` and `Animation:scale`, so runtime node scale is overwritten.
 

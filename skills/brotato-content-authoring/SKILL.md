@@ -48,8 +48,10 @@ Local `.tres` templates for all three live in `references/examples/templates/`.
 Character visuals: `icon` is only the UI icon; the in-run body and the preview's base sprite
 are the potato texture plus `item_appearances` overlays. Replacing the body needs extensions of
 `player.gd` and `character_panel_ui.gd` (and restoring the preview texture when another character
-is selected). The recipe, scaling rule (upscale the texture, never the animated node scale), and
-local examples are in `references/character-visuals.md`.
+is selected). Replace and restore the shadow (`Animation/Shadow` / `Character/Shadow`) together
+with the body; otherwise it stays the default potato silhouette. The recipe, scaling rule (upscale
+the texture, never the animated node scale), and local examples are in
+`references/character-visuals.md`.
 
 ### 2. Author the `.tres` chain
 

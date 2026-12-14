@@ -78,13 +78,15 @@ const MOD_ID := "MyName-CoolThing"
 const LOG_NAME := "CoolThing:Main"
 
 func _init() -> void:
+    # Install script extensions here only. Content registration belongs after
+    # the autoloads exist (see brotato-content-authoring's deferred recipe).
     var dir := ModLoaderMod.get_unpacked_dir().plus_file(MOD_ID)
     ModLoaderMod.install_script_extension(dir.plus_file("extensions/main.gd"))
     ModLoaderLog.info("Installed main.gd extension", LOG_NAME)
 ```
 
-- `_init()` runs during loader initialisation: install extensions and register content there.
-- `_ready()` is for deferred work needing other mods (e.g. ModOptions).
+- `_init()` runs during loader initialisation and **before** `ItemService`/`ProgressData` exist. **Install script extensions here only.**
+- `_ready()` is for later work: ModOptions registration (with retry) and content registration. For content, call `call_deferred("_register_content")` from `_ready()`, then follow `brotato-content-authoring`'s set-based recipe; do not register content in `_init()`.
 - Never `yield` inside `_init()`.
 
 ### Dependencies worth adding (encouraged when they fit)
