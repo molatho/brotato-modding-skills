@@ -1,0 +1,10 @@
+; Godot 3.6 command-line Steam Workshop uploader for Brotato mods.
+; Run with the pinned GodotSteam editor executable; the helper copies this project
+; to <workspace>/.tools/publish-uploader before launching it.
+
+config_version=4
+
+[application]
+
+config/name="BrotatoPublishUploader"
+run/main_scene="res://uploader.tscn"

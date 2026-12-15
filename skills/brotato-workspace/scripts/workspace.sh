@@ -41,6 +41,7 @@ DIR_DEPS=".deps"
 MARKER=".brotato.json"
 GITIGNORE_LINES=(".game/" ".tools/" ".import/" "dist/" ".deps/")
 PLAYTEST_RECIPE=".brotato-playtest.json"
+PUBLISH_METADATA=".brotato-publish.json"
 DEFAULT_MOD_LOADER_VERSION="6.3.0"
 DEFAULT_GAME_VERSION="1.2.0.6"
 
@@ -829,6 +830,17 @@ EOF
   "seconds": 12
 }
 EOF
+    cat > "$folder/$PUBLISH_METADATA" <<'EOF' || { echo "ERROR: could not create publish metadata"; return 2; }
+{
+  "workshop_id": "",
+  "preview": "",
+  "visibility": "",
+  "tags": [],
+  "last_published_version": "",
+  "last_published_at": "",
+  "last_published_zip": ""
+}
+EOF
     cat > "$docs_dir/CHANGELOG.md" <<EOF || { echo "ERROR: could not create changelog"; return 2; }
 # $mod_id changelog
 
@@ -836,6 +848,7 @@ EOF
 EOF
     echo "created mod: $folder"
     echo "created recipe: $folder/$PLAYTEST_RECIPE"
+    echo "created publish metadata: $folder/$PUBLISH_METADATA"
     echo "created changelog: $docs_dir/CHANGELOG.md"
     echo "next: edit manifest.json (authors/description), implement mod_main.gd, then validate/build/test"
     return 0

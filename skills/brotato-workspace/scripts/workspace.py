@@ -67,6 +67,7 @@ MARKER = ".brotato.json"
 GITIGNORE_LINES = [".game/", ".tools/", ".import/", "dist/", ".deps/"]
 MOD_ID_PART_RE = re.compile(r"^[A-Za-z0-9_]{3,}$")
 PLAYTEST_RECIPE = ".brotato-playtest.json"
+PUBLISH_METADATA = ".brotato-publish.json"
 DEFAULT_MOD_LOADER_VERSION = "6.3.0"
 DEFAULT_GAME_VERSION = "1.2.0.6"
 
@@ -476,6 +477,15 @@ func _init() -> void:
         "weapons": [],
         "seconds": 12,
     }
+    publish = {
+        "workshop_id": "",
+        "preview": "",
+        "visibility": "",
+        "tags": [],
+        "last_published_version": "",
+        "last_published_at": "",
+        "last_published_zip": "",
+    }
     docs_dir = root / "docs" / "mods" / mod_id
     try:
         folder.mkdir(parents=True)
@@ -485,6 +495,8 @@ func _init() -> void:
             f.write(mod_main)
         with open(folder / PLAYTEST_RECIPE, "w", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(playtest, indent=2) + "\n")
+        with open(folder / PUBLISH_METADATA, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(publish, indent=2) + "\n")
         docs_dir.mkdir(parents=True, exist_ok=True)
         with open(docs_dir / "CHANGELOG.md", "w", encoding="utf-8", newline="\n") as f:
             f.write("# %s changelog\n\n## Unreleased\n" % mod_id)
@@ -493,6 +505,7 @@ func _init() -> void:
         return 2
     print("created mod: %s" % folder)
     print("created recipe: %s" % (folder / PLAYTEST_RECIPE))
+    print("created publish metadata: %s" % (folder / PUBLISH_METADATA))
     print("created changelog: %s" % (docs_dir / "CHANGELOG.md"))
     print("next: edit manifest.json (authors/description), implement mod_main.gd, then validate/build/test")
     return 0

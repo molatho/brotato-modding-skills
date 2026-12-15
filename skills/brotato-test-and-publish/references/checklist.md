@@ -64,4 +64,4 @@ script to run it over every real own mod folder (dependency links are skipped).
 - [ ] Manifest `compatible_game_version` lists every version actually tested.
 - [ ] Dependencies declared in `manifest.json`, not bundled in the zip.
 - [ ] Fresh run after subscribing works; no errors in either log.
-- [ ] Ready to switch Brotato to the `modding` branch and upload with `GodotWorkshopUtility.exe` (Steam account must have spent ≥ $5).
+- [ ] Ready for `brotato-publish`: run its `publish_mod` preflight, then `--new --upload` or `--upload` (or record an id after an official-GUI upload). The helper's headless uploader does not require a Steam branch switch; the official GUI fallback may.

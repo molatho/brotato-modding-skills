@@ -204,7 +204,21 @@ This prepares compiled import-cache files for packaging. It does not build the z
    }
    ```
 
-6. Create `docs/mods/<Id>/` and write `CHANGELOG.md`:
+6. Write the per-mod publish metadata `mods-unpacked/<Id>/.brotato-publish.json`:
+
+   ```json
+   {
+     "workshop_id": "",
+     "preview": "",
+     "visibility": "",
+     "tags": [],
+     "last_published_version": "",
+     "last_published_at": "",
+     "last_published_zip": ""
+   }
+   ```
+
+7. Create `docs/mods/<Id>/` and write `CHANGELOG.md`:
 
    ```markdown
    # <Namespace>-<Name> changelog
@@ -212,9 +226,9 @@ This prepares compiled import-cache files for packaging. It does not build the z
    ## Unreleased
    ```
 
-7. Tell the author to edit `authors`/`description`, implement the mod, and then validate/build/test.
-   The `.brotato-playtest.json` file is workspace metadata; exclude it from release zips (the
-   `brotato-test-and-publish` build fallback documents that exclusion).
+8. Tell the author to edit `authors`/`description`, implement the mod, and then validate/build/test.
+   The `.brotato-playtest.json` and `.brotato-publish.json` files are workspace metadata; exclude
+   them from release zips (the `brotato-test-and-publish` build fallback documents that exclusion).
 
 ## `deps add <git-url>`
 

@@ -14,6 +14,9 @@ stay common; only `mods-unpacked/` is the source of truth for mod content.
 - `mods-unpacked/<ModId>/.brotato-playtest.json` — per-mod playtest recipe. It is committed, travels
   with the mod, and is excluded from zips by `brotato-test-and-publish`'s builder (that skill's
   manual build fallback documents the exclusion).
+- `mods-unpacked/<ModId>/.brotato-publish.json` — per-mod Workshop bookkeeping created/maintained by
+  `brotato-publish` (item id, preview, visibility, tags, last published version/date/zip). It is
+  committed and excluded from zips by the same `.brotato-*` rule.
 - `.brotato.json` remains workspace-level only (layout paths and dependency repo URLs). There is no
   central per-mod registry; the real store is the mod's own `manifest.json`.
 
@@ -44,6 +47,7 @@ folder, and creates:
   1.2.0.6, authors/description placeholders to edit;
 - `mods-unpacked/<Id>/mod_main.gd` — logs on load and marks where extensions/content belong;
 - `mods-unpacked/<Id>/.brotato-playtest.json` — safe vanilla-character starter recipe;
+- `mods-unpacked/<Id>/.brotato-publish.json` — empty Workshop bookkeeping schema;
 - `docs/mods/<Id>/CHANGELOG.md` — an `Unreleased` heading.
 
 Use `brotato-mod-skeleton` for the full manifest rules and folder layout; `mods new` only removes
@@ -79,7 +83,8 @@ not imply a release of any other mod in the repository.
 3. Validate/build that mod (`brotato-test-and-publish`) and run its tests.
 4. Confirm `.brotato-playtest.json` is not in the built zip.
 5. Commit, tag `<ModId>@<version>`, and push the tag.
-6. Test the zip in the packaged/subscribed loop before publishing. Dependencies are subscribed
+6. Test the zip in the packaged/subscribed loop. Publish/update with `brotato-publish`'s
+   `publish_mod` (it uses the per-mod `.brotato-publish.json`); dependencies are subscribed
    separately and are never bundled.
 
 ## Testing independent mods and all mods together

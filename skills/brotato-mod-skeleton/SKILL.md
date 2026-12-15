@@ -43,6 +43,7 @@ mods-unpacked/MyName-CoolThing/
 ├── manifest.json
 ├── mod_main.gd
 ├── .brotato-playtest.json # optional per-mod playtest recipe (excluded from zips)
+├── .brotato-publish.json  # optional per-mod Workshop bookkeeping (excluded from zips)
 ├── extensions/            # only if you patch vanilla scripts
 ├── translations/          # only if you add text
 └── content/               # .tres payload if you add content

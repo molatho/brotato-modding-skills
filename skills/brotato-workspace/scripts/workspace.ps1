@@ -50,6 +50,7 @@ $DirDeps = '.deps'
 $MarkerName = '.brotato.json'
 $GitignoreLines = @('.game/', '.tools/', '.import/', 'dist/', '.deps/')
 $PlaytestRecipe = '.brotato-playtest.json'
+$PublishMetadata = '.brotato-publish.json'
 $DefaultModLoaderVersion = '6.3.0'
 $DefaultGameVersion = '1.2.0.6'
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -599,11 +600,23 @@ function Invoke-ModsNew([string]$Root, [string]$Namespace, [string]$Name) {
             '  "seconds": 12',
             '}'
         ) -join "`n"
+        $publishJson = @(
+            '{',
+            '  "workshop_id": "",',
+            '  "preview": "",',
+            '  "visibility": "",',
+            '  "tags": [],',
+            '  "last_published_version": "",',
+            '  "last_published_at": "",',
+            '  "last_published_zip": ""',
+            '}'
+        ) -join "`n"
 
         New-Item -ItemType Directory -Force -Path $folder | Out-Null
         [System.IO.File]::WriteAllText((Join-Path $folder 'manifest.json'), ($manifestJson + "`n"), $Utf8NoBom)
         [System.IO.File]::WriteAllText((Join-Path $folder 'mod_main.gd'), $modMain, $Utf8NoBom)
         [System.IO.File]::WriteAllText((Join-Path $folder $PlaytestRecipe), ($playtestJson + "`n"), $Utf8NoBom)
+        [System.IO.File]::WriteAllText((Join-Path $folder $PublishMetadata), ($publishJson + "`n"), $Utf8NoBom)
         New-Item -ItemType Directory -Force -Path $docsDir | Out-Null
         [System.IO.File]::WriteAllText((Join-Path $docsDir 'CHANGELOG.md'), "# $modId changelog`n`n## Unreleased`n", $Utf8NoBom)
     }
@@ -613,6 +626,7 @@ function Invoke-ModsNew([string]$Root, [string]$Namespace, [string]$Name) {
     }
     Write-Host "created mod: $folder"
     Write-Host "created recipe: $(Join-Path $folder $PlaytestRecipe)"
+    Write-Host "created publish metadata: $(Join-Path $folder $PublishMetadata)"
     Write-Host "created changelog: $(Join-Path $docsDir 'CHANGELOG.md')"
     Write-Host 'next: edit manifest.json (authors/description), implement mod_main.gd, then validate/build/test'
     return 0

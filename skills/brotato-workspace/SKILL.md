@@ -30,7 +30,8 @@ manual step-by-step instructions in `scripts/README.md` instead of the workspace
 │   ├── <Namespace>-<Name>/  # your own mods (real folders)
 │   │   ├── manifest.json
 │   │   ├── mod_main.gd
-│   │   └── .brotato-playtest.json  # per-mod playtest recipe (committed, not zipped)
+│   │   ├── .brotato-playtest.json  # per-mod playtest recipe (committed, not zipped)
+│   │   └── .brotato-publish.json   # per-mod Workshop bookkeeping (committed, not zipped)
 │   └── <DepModId>           # dependencies: junction/symlink to .deps/... (gitignored)
 ├── dist/                    # built mod zips (generated)
 └── docs/                    # optional; docs/mods/<ModId>/CHANGELOG.md per mod (commit)
@@ -119,9 +120,9 @@ bash    scripts/workspace.sh  mods new <Namespace> <Name> [workspace]
 ```
 
 `mods list` shows only real own mods (not dependency links), with version, deps, missing required
-deps, and recipe state. `mods new` creates a minimal shell plus a playtest recipe and per-mod
-changelog; follow `brotato-mod-skeleton` for the full folder/manifest details. The folder name is
-the mod id; the manifest id must match.
+deps, and recipe state. `mods new` creates a minimal shell plus a playtest recipe, publish
+metadata, and per-mod changelog; follow `brotato-mod-skeleton` for the full folder/manifest details.
+The folder name is the mod id; the manifest id must match.
 
 The conventions that keep releases independent:
 
@@ -130,6 +131,7 @@ The conventions that keep releases independent:
   `MyName-CoolThing@1.2.3`.
 - Per-mod changelog: `docs/mods/<ModId>/CHANGELOG.md`.
 - Per-mod playtest recipe: `mods-unpacked/<ModId>/.brotato-playtest.json` (excluded from zips).
+- Per-mod publish metadata: `mods-unpacked/<ModId>/.brotato-publish.json` (excluded from zips; maintained by `brotato-publish`).
 - Test with `brotato-test-and-publish`'s `launch_test --mod <ModId>` for isolated target tests or
   add `--all-mods` to load all workspace mods; see that skill for the recipe fields.
 - Shared code should be its own local mod dependency, not a hidden shared folder.

@@ -1,6 +1,6 @@
 ---
 name: brotato-test-and-publish
-description: Test, package, and publish one or more Brotato mods — validate manifests and mod references, build and verify zips for one mod or every own mod, run the recovered project in an isolated profile with content smoke and gameplay playtest modes, select one mod (isolated target plus its required dependencies) or all mods at once, load per-mod playtest recipes, import CSVs, test the packaged Workshop loop, read modloader.log/godot.log, and upload. Use when packaging a mod, debugging why it does not load, testing several mods in one workspace, verifying content or extension targets, reproducing a crash that only happens in a live run, or publishing to Steam Workshop.
+description: Test and package one or more Brotato mods — validate manifests and mod references, build and verify zips for one mod or every own mod, run the recovered project in an isolated profile with content smoke and gameplay playtest modes, select one mod (isolated target plus its required dependencies) or all mods at once, load per-mod playtest recipes, import CSVs, test the packaged Workshop loop, and read modloader.log/godot.log. Use when packaging a mod, debugging why it does not load, testing several mods in one workspace, verifying content or extension targets, or reproducing a crash that only happens in a live run. Use brotato-publish for the actual Workshop upload.
 ---
 
 # Brotato Test & Publish
@@ -210,13 +210,20 @@ No `FATAL`/`ERROR` from `ModLoader:*`; check `godot.log` for script-parse errors
   user profile (isolated during test runs).
 - Run the full `references/checklist.md`.
 
-### 6. Publish
+### 6. Publish — hand off to `brotato-publish`
 
-1. Steam account must have spent ≥ $5.
-2. Switch Brotato to the **`modding` branch** (Steam → Properties → Betas).
-3. Use the bundled `GodotWorkshopUtility.exe` to upload the zip (creates/updates the workshop item).
-4. Declare dependencies on the workshop page, not in the zip.
-5. Recommend starting a fresh run after subscribing.
+This skill stops at a validated build and the packaged-loop check. Use the dedicated
+`brotato-publish` skill for the upload:
+
+- `publish_mod` preflight, `--new --upload` for a first Workshop item, `--upload` to update, and
+  `--record <id>` after an official-GUI upload;
+- per-mod `.brotato-publish.json` bookkeeping (item id, preview, visibility, tags, last
+  version/date/zip);
+- the headless GodotSteam uploader and the official `GodotWorkshopUtility.exe` / Steam
+  `modding`-branch fallback.
+
+Declare dependencies on the Steam Workshop page, not in the zip, and subscribe to them for the
+packaged test.
 
 ## Troubleshooting
 
