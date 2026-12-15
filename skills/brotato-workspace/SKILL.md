@@ -1,6 +1,6 @@
 ---
 name: brotato-workspace
-description: Propose and (only if the user agrees) scaffold a Brotato modding workspace — .game/ for the recovered Godot project, mods-unpacked/ for mod sources, .import/ for import staging, .tools/ for GDRE and GodotSteam, dist/ for built zips, and a .brotato.json marker — link mods into the game project for editor testing, and fetch dependency mods (e.g. ContentLoader) from git and link them in. Use when starting a Brotato modding workspace, deciding where files should live, asking for a folder structure, adding a dependency mod, or when another skill needs the workspace paths.
+description: Propose and (only if the user agrees) scaffold a Brotato modding workspace — .game/ for the recovered Godot project, mods-unpacked/ for multiple own mods, per-mod playtest recipes and changelogs, .import/ staging, .tools/ for GDRE and GodotSteam, dist/ for built zips, and a .brotato.json marker — link mods into the game project for editor testing, create/list mods, and fetch dependency mods from git. Use when starting a Brotato modding workspace, deciding where files should live, asking for a folder structure, working on several mods in one repository, creating another mod, adding a dependency mod, or when another skill needs the workspace paths.
 ---
 
 # Brotato Workspace
@@ -28,9 +28,12 @@ manual step-by-step instructions in `scripts/README.md` instead of the workspace
 ├── .import/                 # staging: import-cache files for packaged mods (generated)
 ├── mods-unpacked/           # your mods — the source of truth (commit this)
 │   ├── <Namespace>-<Name>/  # your own mods (real folders)
+│   │   ├── manifest.json
+│   │   ├── mod_main.gd
+│   │   └── .brotato-playtest.json  # per-mod playtest recipe (committed, not zipped)
 │   └── <DepModId>           # dependencies: junction/symlink to .deps/... (gitignored)
 ├── dist/                    # built mod zips (generated)
-└── docs/                    # optional: notes, changelogs
+└── docs/                    # optional; docs/mods/<ModId>/CHANGELOG.md per mod (commit)
 ```
 
 Why each piece exists:
@@ -49,6 +52,8 @@ Why each piece exists:
 
 - Starting a Brotato modding workspace, or the user asks where files should live.
 - A workspace already contains `.brotato.json` or the standard folders and its paths are needed.
+- Creating another mod, listing the mods in the workspace, or defining per-mod playtest recipes.
+- Working on multiple mods independently in one central repository (branches, tags, per-mod changelogs).
 - Another skill needs to know where the game project or mods are.
 
 ## Workflow
@@ -97,6 +102,39 @@ bash    scripts/workspace.sh  check  <workspace>
 
 - The marker now carries the paths. Other skills read `.brotato.json` and use `paths.game`, `paths.mods`, `paths.tools`, `paths.import`, `paths.dist`, `paths.deps`; if no marker exists, fall back to the same relative names and confirm with the user.
 - Tell the user what was created and that the next step is `brotato-mod-setup` (recover the game into `.game/`).
+
+## Multiple mods
+
+One workspace and one repository can hold several independent mods under `mods-unpacked/`. Use the
+`mods` command group to discover and create them:
+
+```bash
+python  scripts/workspace.py  mods list [workspace]
+powershell -ExecutionPolicy Bypass -File scripts/workspace.ps1 mods list [workspace]
+bash    scripts/workspace.sh  mods list [workspace]
+
+python  scripts/workspace.py  mods new <Namespace> <Name> [workspace]
+powershell -ExecutionPolicy Bypass -File scripts/workspace.ps1 mods new <Namespace> <Name> [workspace]
+bash    scripts/workspace.sh  mods new <Namespace> <Name> [workspace]
+```
+
+`mods list` shows only real own mods (not dependency links), with version, deps, missing required
+deps, and recipe state. `mods new` creates a minimal shell plus a playtest recipe and per-mod
+changelog; follow `brotato-mod-skeleton` for the full folder/manifest details. The folder name is
+the mod id; the manifest id must match.
+
+The conventions that keep releases independent:
+
+- Work on `main`; for longer or parallel work branch as `mod/<ModId>/<topic>` and merge back.
+- Release tags are `<ModId>@<version>` matching the manifest version, e.g.
+  `MyName-CoolThing@1.2.3`.
+- Per-mod changelog: `docs/mods/<ModId>/CHANGELOG.md`.
+- Per-mod playtest recipe: `mods-unpacked/<ModId>/.brotato-playtest.json` (excluded from zips).
+- Test with `brotato-test-and-publish`'s `launch_test --mod <ModId>` for isolated target tests or
+  add `--all-mods` to load all workspace mods; see that skill for the recipe fields.
+- Shared code should be its own local mod dependency, not a hidden shared folder.
+
+Full workflow and release checklist: `references/multi-mod.md`.
 
 ## Dependencies (mods that require other mods)
 
@@ -183,4 +221,5 @@ If the user already has a recovered project and mods, propose moving them (with 
 ## References
 
 - `references/workspace-layout.md` — detailed paths table, `.brotato.json` schema (standard and custom), dependency handling, script commands, and how other skills should resolve paths.
-- `scripts/workspace.py`, `scripts/workspace.ps1`, `scripts/workspace.sh` — the scaffold, link/sync, check, stage-imports and deps scripts.
+- `references/multi-mod.md` — modular monorepo workflow: creation, branches, release tags/changelogs, per-mod recipes, independent and all-at-once testing.
+- `scripts/workspace.py`, `scripts/workspace.ps1`, `scripts/workspace.sh` — the scaffold, link/sync, check, stage-imports, deps, and mods scripts.

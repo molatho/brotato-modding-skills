@@ -10,6 +10,7 @@
 #
 # Usage:
 #   bash validate_mod.sh <mod-folder> [--project <recovered project>]
+#   bash validate_mod.sh --all [workspace-root] [--project <recovered project>]
 #
 # Exit code 0 = no errors, 1 = at least one error, 2 = usage/IO error.
 
@@ -18,6 +19,7 @@ set -u
 usage() {
     cat <<'EOF'
 Usage: bash validate_mod.sh <mod-folder> [--project <recovered project>]
+       bash validate_mod.sh --all [workspace-root] [--project <recovered project>]
 
 Exit code 0 = no errors, 1 = at least one error, 2 = usage/IO error.
 EOF
@@ -25,6 +27,7 @@ EOF
 
 mod_arg=""
 project_arg=""
+all_mods=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --project)
@@ -34,6 +37,10 @@ while [ "$#" -gt 0 ]; do
             ;;
         --project=*)
             project_arg="${1#*=}"
+            shift
+            ;;
+        --all)
+            all_mods=1
             shift
             ;;
         -h|--help)
@@ -55,6 +62,56 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+if [ "$all_mods" -eq 1 ]; then
+    root_arg="${mod_arg:-$PWD}"
+    if [ ! -d "$root_arg" ]; then
+        echo "ERROR: workspace root does not exist: $root_arg"
+        exit 2
+    fi
+    root_path=$(cd "$root_arg" && pwd) || exit 2
+    if [ "$(basename "$root_path")" = "mods-unpacked" ]; then
+        mods_root="$root_path"
+    else
+        mods_root="$root_path/mods-unpacked"
+    fi
+    if [ ! -d "$mods_root" ]; then
+        echo "ERROR: mods-unpacked/ not found under: $root_arg"
+        exit 2
+    fi
+    mods=()
+    for d in "$mods_root"/*; do
+        [ -d "$d" ] || continue
+        [ -L "$d" ] && continue
+        case "$(basename "$d")" in
+            .*) continue ;;
+        esac
+        [ -f "$d/manifest.json" ] || continue
+        mods+=("$d")
+    done
+    if [ "${#mods[@]}" -eq 0 ]; then
+        echo "ERROR: no own mods found under $mods_root"
+        exit 1
+    fi
+    echo "Validating all own mods under $mods_root"
+    saw_validation=0
+    saw_usage=0
+    for d in "${mods[@]}"; do
+        child_args=("$d")
+        if [ -n "$project_arg" ]; then
+            child_args+=("--project" "$project_arg")
+        fi
+        bash "$0" "${child_args[@]}"
+        code=$?
+        if [ "$code" -eq 1 ]; then
+            saw_validation=1
+        elif [ "$code" -ne 0 ]; then
+            saw_usage=1
+        fi
+    done
+    if [ "$saw_validation" -eq 1 ]; then exit 1; fi
+    if [ "$saw_usage" -eq 1 ]; then exit 2; fi
+    exit 0
+fi
 if [ -z "$mod_arg" ]; then
     usage
     exit 2

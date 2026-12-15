@@ -19,7 +19,7 @@ npx skills add molatho/brotato-modding-skills --skill brotato-script-extension -
 | Skill | Workflow |
 | --- | --- |
 | `brotato-modding-guide` | Orient the user: which skill to use, where they are, and the next steps from idea to published mod |
-| `brotato-workspace` | Opt-in workspace layout: `.game/` project, `mods-unpacked/` sources, `.import/` staging, `.tools/` toolchain, `dist/` zips; git-cloned dependency mods linked into `mods-unpacked/` |
+| `brotato-workspace` | Opt-in workspace layout: `.game/` project, `mods-unpacked/` with multiple own mods, per-mod playtest recipes/changelogs, `.import/` staging, `.tools/` toolchain, `dist/` zips; `mods list/new`; git-cloned dependency mods linked into `mods-unpacked/` |
 | `brotato-mod-setup` | Bootstrap tools (Steam library discovery, pinned/verified GodotSteam + GDRE), copy `steam_data.json`/`steam_appid.txt`, recover `Brotato.pck`, boot the project |
 | `brotato-mod-skeleton` | Scaffold a mod: `manifest.json` rules, `mod_main.gd`, dependency + zip layout |
 | `brotato-porting` | Port an existing mod to the current game build: inventory, unbundle dependencies, migrate ContentLoader to NewContentLoader, update runtime APIs, verify |
@@ -28,7 +28,7 @@ npx skills add molatho/brotato-modding-skills --skill brotato-script-extension -
 | `brotato-effects` | Author effects from the vanilla key registry, or a custom `Effect` subclass |
 | `brotato-ui-modding` | Inject nodes/tabs into vanilla menus; restyle tooltips and labels |
 | `brotato-mod-settings` | `config_schema` + `ModLoaderConfig`, and ModOptions tab registration (ModOptions recommended for player-facing settings) |
-| `brotato-test-and-publish` | Validate references/imports, build the zip, isolated test launches with content smoke and gameplay playtest modes, CSV import, packaged loop, publish |
+| `brotato-test-and-publish` | Validate references/imports, build zips (excluding `.brotato-*` metadata), isolated target or all-mods test launches with content smoke and gameplay playtest modes, per-mod recipes, CSV import, packaged loop, publish |
 
 ## Layout
 
@@ -53,12 +53,12 @@ Scripts ship as three equivalent implementations so a skill can run whichever wo
 agent's environment:
 
 - `validate_manifest.{py,ps1,sh}` — loader-rule manifest validation (in `brotato-mod-skeleton` and duplicated in `brotato-test-and-publish`)
-- `validate_mod.{py,ps1,sh}` — res:// reference/extension target, asset/CSV sidecar, and import-cache checks
-- `build_mod.{py,ps1,sh}` — zip builder that adds referenced `.import/` cache files and verifies the packaged layout
-- `launch_test.{py,ps1,sh}` — isolated-profile test launcher (creates `steam_appid.txt`, fullscreen/low-volume settings, content-smoke and gameplay-playtest modes, log scanning)
+- `validate_mod.{py,ps1,sh}` — res:// reference/extension target, asset/CSV sidecar, and import-cache checks; `--all` runs every own mod
+- `build_mod.{py,ps1,sh}` — zip builder that adds referenced `.import/` cache files, excludes `.brotato-*` metadata, verifies the packaged layout, and can build all own mods
+- `launch_test.{py,ps1,sh}` — isolated-profile test launcher (creates `steam_appid.txt`, fullscreen/low-volume settings, per-mod or all-mods profile, per-mod playtest recipe, content-smoke and gameplay-playtest modes, log scanning)
 - `import_assets.{py,ps1,sh}` — editor-based CSV translation import waiter
 - `bootstrap_tools.{py,ps1,sh}` — Steam library discovery + pinned/checksummed GDRE/GodotSteam download, extraction, `steam_data.json`/`steam_appid.txt` copy
-- `workspace.{py,ps1,sh}` — opt-in workspace layout, editor links, dependency cloning/linking, import staging
+- `workspace.{py,ps1,sh}` — opt-in workspace layout, editor links, `mods list/new`, dependency cloning/linking, import staging
 
 All variants of a given script have the same positional arguments (PowerShell uses `-Name` flags)
 and the same exit codes: 0 success, 1 validation failure, 2 usage/IO error. The manifest validator lives in
@@ -67,6 +67,16 @@ and the same exit codes: 0 success, 1 validation failure, 2 usage/IO error. The 
 
 Each `scripts/` directory also includes a `README.md` with step-by-step manual fallbacks for
 environments that do not want to execute scripts from this repository.
+
+## Multiple mods
+
+The workspace is a modular monorepo: real mod folders live under `mods-unpacked/`, each with its own
+manifest, version, changelog (`docs/mods/<ModId>/CHANGELOG.md`), and playtest recipe
+(`mods-unpacked/<ModId>/.brotato-playtest.json`). Work on `main`; longer work uses
+`mod/<ModId>/<topic>` branches; releases are tagged `<ModId>@<version>` matching the manifest.
+Testing supports an isolated target plus required dependencies (`launch_test --mod <ModId>`) and
+all mods at once (`--all-mods`). See
+[the multi-mod workflow](skills/brotato-workspace/references/multi-mod.md).
 
 ## Source material
 

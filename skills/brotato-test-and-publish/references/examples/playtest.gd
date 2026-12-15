@@ -23,6 +23,10 @@
 # Optional environment overrides (also useful from CI):
 #   BROTATO_PLAYTEST_CHARACTER, BROTATO_PLAYTEST_WEAPONS (comma-separated),
 #   BROTATO_PLAYTEST_ITEMS (comma-separated), BROTATO_PLAYTEST_SECONDS.
+# With launch_test --mod <id>, BROTATO_PLAYTEST_MOD is set and this helper does
+# nothing when its mod_id does not match, so all-mods runs only start the
+# target mod's playtest. The launcher also reads the target mod's
+# .brotato-playtest.json and supplies the character/items/weapons/seconds.
 extends Node
 
 var mod_id := "MyName-CoolThing"
@@ -38,17 +42,20 @@ func _ready() -> void:
         queue_free()
         return
 
+    var target_mod := OS.get_environment("BROTATO_PLAYTEST_MOD")
+    if target_mod != "" and target_mod != mod_id:
+        queue_free()
+        return
+
     var env_character := OS.get_environment("BROTATO_PLAYTEST_CHARACTER")
     if env_character != "":
         character_id = env_character
 
-    var env_weapons := OS.get_environment("BROTATO_PLAYTEST_WEAPONS")
-    if env_weapons != "":
-        weapon_ids = _split_csv(env_weapons)
+    if OS.has_environment("BROTATO_PLAYTEST_WEAPONS"):
+        weapon_ids = _split_csv(OS.get_environment("BROTATO_PLAYTEST_WEAPONS"))
 
-    var env_items := OS.get_environment("BROTATO_PLAYTEST_ITEMS")
-    if env_items != "":
-        item_ids = _split_csv(env_items)
+    if OS.has_environment("BROTATO_PLAYTEST_ITEMS"):
+        item_ids = _split_csv(OS.get_environment("BROTATO_PLAYTEST_ITEMS"))
 
     var env_seconds := OS.get_environment("BROTATO_PLAYTEST_SECONDS")
     if env_seconds != "":

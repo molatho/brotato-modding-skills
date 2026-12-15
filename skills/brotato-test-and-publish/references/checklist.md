@@ -14,6 +14,8 @@
 - [ ] GDScript is Godot 3.6 syntax (no `@export`, no `await`, no typed arrays).
 - [ ] Content is registered through `ItemSetData` + `UpdateData` (not direct `ItemService` appends), after autoload initialization (deferred from `_ready()`, not `_init()`), and the registration ends with cache invalidation → `refresh_active_update_data()` → `add_unlocked_by_default()` → `init_unlocked_pool()`.
 - [ ] Translation rows exist for every `name` / `text_key` used.
+- [ ] If present, `.brotato-playtest.json` has a non-empty `character` string, string arrays for `items`/`weapons`, and an optional integer `seconds` >= 1.
+- [ ] Built zip contains no `.brotato-*` workspace metadata files (such as the playtest recipe).
 
 Run both validators and the builder (all variants exit 0 = OK, 1 = failure, 2 = usage/IO):
 
@@ -33,7 +35,8 @@ bash scripts/build_mod.sh <mod-folder> --project <project>
 
 `validate_mod` reports missing `res://` targets, missing extension targets, assets/CSVs without
 `.import` sidecars, and import-cache files that do not exist. `build_mod` writes the zip and
-re-verifies its `mods-unpacked/<id>/…` and `.import/` entries.
+re-verifies its `mods-unpacked/<id>/…` and `.import/` entries. Add `--all <workspace>` to either
+script to run it over every real own mod folder (dependency links are skipped).
 
 ## Runtime (after launching)
 
@@ -41,8 +44,11 @@ re-verifies its `mods-unpacked/<id>/…` and `.import/` entries.
 - [ ] `modloader.log` shows `SUCCESS … <your>.zip loaded`, `Initializing -> <mod id>`, and one `Installing script extension: … <- …` line per extension.
 - [ ] No `FATAL`/`ERROR` from `ModLoader:*` in `modloader.log`.
 - [ ] `godot.log` has no script-parse errors attributable to your files.
-- [ ] `launch_test --smoke` exits 0 and `.tools/test-results/smoke_test.json` has `"ok": true`; configured items/weapons/characters were found and unlocked.
-- [ ] For runtime-only code paths (summons, clones, projectiles, animations, item triggers, structures), `launch_test --playtest` exits 0 with `.tools/test-results/playtest.json` containing `"ok": true`.
+- [ ] `launch_test --mod <ModId> --smoke` exits 0 and `.tools/test-results/smoke_test.json` has `"ok": true`; configured items/weapons/characters were found and unlocked.
+- [ ] For runtime-only code paths (summons, clones, projectiles, animations, item triggers, structures), `launch_test --mod <ModId> --playtest` exits 0 with `.tools/test-results/playtest.json` containing `"ok": true`.
+- [ ] In a multi-mod workspace, the isolated target set is the mod plus required dependencies, and the all-mods set (`--all-mods`) is also verified for local integration.
+- [ ] The target's `.brotato-playtest.json` was used (the launcher prints `playtest recipe:`) and explicit env values/`--playtest-seconds` were not silently overriding the intended scenario.
+- [ ] `BROTATO_SMOKE_TEST_MOD` / `BROTATO_PLAYTEST_MOD` (when `--mod` is used) leave non-target helpers inactive.
 - [ ] The playtest scenario includes the custom character/items/weapons that exercise the changed code; a base character alone is not enough.
 - [ ] The playtest's log scan reports no unignored `SCRIPT ERROR` / `ERROR` / `FATAL` lines; known engine shutdown messages are ignored.
 - [ ] Content appears via DebugService: `Add All Items` / `Add All Weapons`, or `Debug Items` / `Debug Weapons`.
@@ -53,7 +59,8 @@ re-verifies its `mods-unpacked/<id>/…` and `.import/` entries.
 ## Publish readiness
 
 - [ ] Tested in the **packaged** loop (zip inside a subscribed workshop folder), not only in the editor.
-- [ ] Zip was produced/verified by `build_mod`; `.import` cache files and translation `.translation` files are present.
+- [ ] Zip was produced/verified by `build_mod`; `.import` cache files and translation `.translation` files are present, and no `.brotato-*` metadata files are included.
+- [ ] Release tag `<ModId>@<version>` matches the manifest version and the tested source.
 - [ ] Manifest `compatible_game_version` lists every version actually tested.
 - [ ] Dependencies declared in `manifest.json`, not bundled in the zip.
 - [ ] Fresh run after subscribing works; no errors in either log.

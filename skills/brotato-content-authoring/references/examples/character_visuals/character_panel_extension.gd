@@ -7,6 +7,8 @@
 # overlays item_appearances; Character/Shadow uses the same silhouette. Replace the
 # base body/shadow textures for the custom character and restore the originals
 # whenever another character is selected.
+# Do not call ._ready() from the _ready() override: the base _ready() still runs,
+# and an explicit call runs it twice.
 extends "res://ui/menus/ingame/character_panel_ui.gd"
 
 const CHARACTER_ID := "character_my_character"
@@ -22,7 +24,6 @@ var _default_preview_shadow_texture: Texture
 
 
 func _ready() -> void:
-    ._ready()
     _setup_preview_sprites()
 
 

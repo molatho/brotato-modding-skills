@@ -2,6 +2,7 @@
 #
 # Usage:
 #   launch_test.ps1 [workspace] [-Project DIR] [-Godot PATH] [-NoWindow]
+#                   [-Mod MOD-ID] [-AllMods]
 #                   [-Smoke] [-SmokeOut FILE]
 #                   [-Playtest] [-PlaytestSeconds SECONDS] [-PlaytestOut FILE]
 #                   [-Timeout SECONDS]
@@ -10,6 +11,11 @@
 # user:// (saves, settings, logs, mod configs) is not the real profile. Settings
 # for known Steam user ids are pre-created with fullscreen=false and volume 0.1
 # on all channels.
+#
+# Mod selection: -Mod MOD-ID enables only that mod and its required dependency
+# closure, loads its .brotato-playtest.json recipe, and sets the helper target
+# variables. -AllMods enables every mod instead (still using the target recipe
+# when -Mod is supplied). Without -Mod all mods are active.
 #
 # Smoke mode: sets BROTATO_SMOKE_TEST=1 and BROTATO_SMOKE_TEST_OUT=<file>; the
 # mod's smoke helper writes a JSON result and quits.
@@ -28,10 +34,12 @@ param(
     [string]$Project = '',
     [string]$Godot = '',
     [switch]$NoWindow,
+    [string]$Mod = '',
+    [switch]$AllMods,
     [switch]$Smoke,
     [string]$SmokeOut = '',
     [switch]$Playtest,
-    [int]$PlaytestSeconds = 12,
+    [int]$PlaytestSeconds = 0,
     [string]$PlaytestOut = '',
     [int]$Timeout = 0
 )
@@ -39,6 +47,49 @@ param(
 $ErrorActionPreference = 'Stop'
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $SettingsJson = '{"current_profile_id":0,"settings":{"fullscreen":false,"volume":{"ambient":0.1,"master":0.1,"music":0.1,"sound":0.1}}}'
+
+function Read-PlaytestRecipe([string]$Path) {
+    $data = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($null -eq $data) { throw "$Path must contain a JSON object" }
+    if ($null -eq $data.PSObject.Properties['character'] -or $data.character -isnot [string] -or $data.character.Trim() -eq '') {
+        throw "$Path needs a non-empty string `"character`""
+    }
+    $items = @()
+    if ($null -ne $data.PSObject.Properties['items']) {
+        if ($null -eq $data.items -or $data.items -isnot [System.Array]) {
+            throw "$Path `"items`" must be an array of strings"
+        }
+        foreach ($item in $data.items) {
+            if ($item -isnot [string]) { throw "$Path `"items`" must be an array of strings" }
+            if ($item.Trim() -ne '') { $items += $item.Trim() }
+        }
+    }
+    $weapons = @()
+    if ($null -ne $data.PSObject.Properties['weapons']) {
+        if ($null -eq $data.weapons -or $data.weapons -isnot [System.Array]) {
+            throw "$Path `"weapons`" must be an array of strings"
+        }
+        foreach ($weapon in $data.weapons) {
+            if ($weapon -isnot [string]) { throw "$Path `"weapons`" must be an array of strings" }
+            if ($weapon.Trim() -ne '') { $weapons += $weapon.Trim() }
+        }
+    }
+    $seconds = 12
+    if ($null -ne $data.PSObject.Properties['seconds']) {
+        if ($data.seconds -is [bool]) { throw "$Path `"seconds`" must be an integer >= 1" }
+        $parsedSeconds = 0
+        if (-not [int]::TryParse([string]$data.seconds, [ref]$parsedSeconds) -or $parsedSeconds -lt 1) {
+            throw "$Path `"seconds`" must be an integer >= 1"
+        }
+        $seconds = $parsedSeconds
+    }
+    return [pscustomobject]@{
+        character = $data.character.Trim()
+        items = @($items)
+        weapons = @($weapons)
+        seconds = $seconds
+    }
+}
 
 if ($env:OS -ne 'Windows_NT') {
     Write-Host 'ERROR: launch_test.ps1 targets Windows; use launch_test.py or launch_test.sh on this host'
@@ -49,7 +100,7 @@ if ($Smoke -and $Playtest) {
     Write-Host 'ERROR: -Smoke and -Playtest are mutually exclusive'
     exit 2
 }
-if ($Playtest -and $PlaytestSeconds -lt 1) {
+if ($PSBoundParameters.ContainsKey('PlaytestSeconds') -and $PlaytestSeconds -lt 1) {
     Write-Host 'ERROR: -PlaytestSeconds must be at least 1'
     exit 2
 }
@@ -128,12 +179,141 @@ foreach ($profileId in $profileIds) {
     $profiles += $profileId
 }
 
-$resultPath = $null
 $envSmoke = $env:BROTATO_SMOKE_TEST
 $envSmokeOut = $env:BROTATO_SMOKE_TEST_OUT
+$envSmokeMod = $env:BROTATO_SMOKE_TEST_MOD
 $envPlaytest = $env:BROTATO_PLAYTEST
 $envPlaytestOut = $env:BROTATO_PLAYTEST_OUT
 $envPlaytestSeconds = $env:BROTATO_PLAYTEST_SECONDS
+$envPlaytestMod = $env:BROTATO_PLAYTEST_MOD
+$envPlaytestCharacter = $env:BROTATO_PLAYTEST_CHARACTER
+$envPlaytestItems = $env:BROTATO_PLAYTEST_ITEMS
+$envPlaytestWeapons = $env:BROTATO_PLAYTEST_WEAPONS
+
+$modsDir = $null
+foreach ($candidate in @((Join-Path $workspacePath 'mods-unpacked'), (Join-Path $projectPath 'mods-unpacked'))) {
+    if (Test-Path -LiteralPath $candidate -PathType Container) { $modsDir = $candidate; break }
+}
+$modDeps = @{}
+$modDirs = @{}
+if ($null -ne $modsDir) {
+    foreach ($entry in @(Get-ChildItem -LiteralPath $modsDir -Directory -Force -ErrorAction SilentlyContinue)) {
+        if ($entry.Name.StartsWith('.')) { continue }
+        $manifest = Join-Path $entry.FullName 'manifest.json'
+        if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { continue }
+        $deps = @()
+        try {
+            $data = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -ne $data.PSObject.Properties['dependencies'] -and $null -ne $data.dependencies) {
+                $deps = @($data.dependencies | Where-Object { $_ -is [string] })
+            }
+        }
+        catch { }
+        $modDeps[$entry.Name] = @($deps)
+        $modDirs[$entry.Name] = $entry.FullName
+    }
+}
+
+$targetMod = $Mod.Trim()
+$activeMods = @{}
+foreach ($modId in $modDeps.Keys) { $activeMods[$modId] = $true }
+if ($targetMod -ne '') {
+    if (-not $modDeps.ContainsKey($targetMod)) {
+        Write-Host "ERROR: unknown mod for -Mod: $targetMod"
+        exit 2
+    }
+    $closure = @{}
+    $missing = New-Object System.Collections.Generic.List[string]
+    $stack = New-Object System.Collections.Stack
+    $stack.Push($targetMod)
+    while ($stack.Count -gt 0) {
+        $current = [string]$stack.Pop()
+        if ($closure.ContainsKey($current)) { continue }
+        if (-not $modDeps.ContainsKey($current)) {
+            if (-not $missing.Contains($current)) { $missing.Add($current) }
+            continue
+        }
+        $closure[$current] = $true
+        foreach ($dep in @($modDeps[$current])) {
+            if (-not $modDeps.ContainsKey($dep)) {
+                if (-not $missing.Contains($dep)) { $missing.Add($dep) }
+            }
+            elseif (-not $closure.ContainsKey($dep)) {
+                $stack.Push($dep)
+            }
+        }
+    }
+    if ($missing.Count -gt 0) {
+        Write-Host "ERROR: -Mod $targetMod has missing required dependencies: $($missing -join ', ')"
+        exit 1
+    }
+    if (-not $AllMods) { $activeMods = $closure }
+}
+
+$profilePath = $null
+if ($modDeps.Count -gt 0) {
+    $entries = [ordered]@{}
+    foreach ($id in @($modDeps.Keys | Sort-Object)) {
+        if ($activeMods.ContainsKey($id)) {
+            $entries[$id] = [ordered]@{ is_active = $true; current_config = 'default' }
+        }
+        else {
+            $entries[$id] = [ordered]@{ is_active = $false }
+        }
+    }
+    $profilePath = Join-Path (Join-Path $testUser 'Brotato') 'mod_user_profiles.json'
+    try {
+        $profile = [ordered]@{
+            current_profile = 'default'
+            profiles = [ordered]@{
+                default = [ordered]@{ mod_list = $entries }
+            }
+        }
+        $profileJson = ($profile | ConvertTo-Json -Depth 10) -replace "`r`n", "`n"
+        [System.IO.File]::WriteAllText($profilePath, ($profileJson + "`n"), $Utf8NoBom)
+    }
+    catch {
+        Write-Host "ERROR: could not write the isolated ModLoader user profile under $testUser"
+        exit 2
+    }
+}
+
+$playtestSeconds = 12
+$recipe = $null
+$recipePath = $null
+if ($Playtest) {
+    if ($targetMod -ne '') {
+        $recipePath = Join-Path $modDirs[$targetMod] '.brotato-playtest.json'
+        if (Test-Path -LiteralPath $recipePath -PathType Leaf) {
+            try {
+                $recipe = Read-PlaytestRecipe $recipePath
+            }
+            catch {
+                Write-Host "ERROR: invalid playtest recipe: $($_.Exception.Message)"
+                exit 1
+            }
+        }
+        else {
+            Write-Host "warn: no playtest recipe at $recipePath; using helper defaults/env"
+        }
+    }
+    if ($PSBoundParameters.ContainsKey('PlaytestSeconds')) {
+        $playtestSeconds = $PlaytestSeconds
+    }
+    elseif ($null -ne $envPlaytestSeconds -and $envPlaytestSeconds -ne '') {
+        $parsedSeconds = 0
+        if (-not [int]::TryParse($envPlaytestSeconds, [ref]$parsedSeconds) -or $parsedSeconds -lt 1) {
+            Write-Host 'ERROR: BROTATO_PLAYTEST_SECONDS must be an integer >= 1'
+            exit 2
+        }
+        $playtestSeconds = $parsedSeconds
+    }
+    elseif ($null -ne $recipe) {
+        $playtestSeconds = $recipe.seconds
+    }
+}
+
+$resultPath = $null
 if ($Smoke) {
     if ($SmokeOut -eq '') {
         $resultPath = Join-Path $workspacePath '.tools\test-results\smoke_test.json'
@@ -168,13 +348,31 @@ elseif ($Playtest) {
     if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
         Remove-Item -LiteralPath $resultPath -Force
     }
-    if ($Timeout -eq 0) { $Timeout = $PlaytestSeconds + 30 }
+    if ($Timeout -eq 0) { $Timeout = $playtestSeconds + 30 }
 }
 
 Write-Host "project: $projectPath"
 Write-Host "godot: $godotPath"
 Write-Host "isolated user dir: $testUser"
 Write-Host "profiles: $($profiles -join ', ')"
+if ($modDeps.Count -gt 0) {
+    if ($targetMod -ne '') {
+        $mode = if ($AllMods) { 'all' } else { 'isolated' }
+        Write-Host "mods: $mode target=$targetMod active=$($activeMods.Count)"
+    }
+    else {
+        Write-Host "mods: all active=$($activeMods.Count)"
+    }
+    Write-Host ("active mods: " + ((@($activeMods.Keys) | Sort-Object) -join ', '))
+    Write-Host "mod profile: $profilePath"
+}
+else {
+    Write-Host 'mods: none (no mods-unpacked/ manifest found)'
+}
+if ($null -ne $recipe) {
+    Write-Host "playtest recipe: $recipePath"
+    Write-Host "playtest seconds: $playtestSeconds"
+}
 if ($Smoke) { Write-Host "smoke result: $resultPath" }
 elseif ($Playtest) { Write-Host "playtest result: $resultPath" }
 Write-Host "logs: $testUser\Brotato\logs\"
@@ -189,11 +387,18 @@ try {
     if ($Smoke) {
         $env:BROTATO_SMOKE_TEST = '1'
         $env:BROTATO_SMOKE_TEST_OUT = $resultPath
+        if ($targetMod -ne '') { $env:BROTATO_SMOKE_TEST_MOD = $targetMod }
     }
     elseif ($Playtest) {
         $env:BROTATO_PLAYTEST = '1'
         $env:BROTATO_PLAYTEST_OUT = $resultPath
-        $env:BROTATO_PLAYTEST_SECONDS = [string]$PlaytestSeconds
+        $env:BROTATO_PLAYTEST_SECONDS = [string]$playtestSeconds
+        if ($targetMod -ne '') { $env:BROTATO_PLAYTEST_MOD = $targetMod }
+        if ($null -ne $recipe) {
+            if ($null -eq $envPlaytestCharacter) { $env:BROTATO_PLAYTEST_CHARACTER = $recipe.character }
+            if ($null -eq $envPlaytestItems) { $env:BROTATO_PLAYTEST_ITEMS = ($recipe.items -join ',') }
+            if ($null -eq $envPlaytestWeapons) { $env:BROTATO_PLAYTEST_WEAPONS = ($recipe.weapons -join ',') }
+        }
     }
     $process = Start-Process -FilePath $godotPath -ArgumentList $argString -WorkingDirectory $projectPath -PassThru -NoNewWindow
 }
@@ -205,9 +410,14 @@ finally {
     $env:APPDATA = $oldAppData
     $env:BROTATO_SMOKE_TEST = $envSmoke
     $env:BROTATO_SMOKE_TEST_OUT = $envSmokeOut
+    $env:BROTATO_SMOKE_TEST_MOD = $envSmokeMod
     $env:BROTATO_PLAYTEST = $envPlaytest
     $env:BROTATO_PLAYTEST_OUT = $envPlaytestOut
     $env:BROTATO_PLAYTEST_SECONDS = $envPlaytestSeconds
+    $env:BROTATO_PLAYTEST_MOD = $envPlaytestMod
+    $env:BROTATO_PLAYTEST_CHARACTER = $envPlaytestCharacter
+    $env:BROTATO_PLAYTEST_ITEMS = $envPlaytestItems
+    $env:BROTATO_PLAYTEST_WEAPONS = $envPlaytestWeapons
 }
 
 $timedOut = $false

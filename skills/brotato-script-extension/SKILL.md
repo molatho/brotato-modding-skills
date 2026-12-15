@@ -22,6 +22,7 @@ Do **not** reach for this when the request is pure data: an item/weapon/characte
 - Install with `ModLoaderMod.install_script_extension(path)` in `mod_main.gd::_init()`.
 - On install the loader calls `child_script.take_over_path(parent_script.resource_path)`; every existing and future instance of the vanilla script becomes your subclass.
 - Call the original with `.method_name(args)` — Godot 3 super syntax, not `super.`.
+- Notification callbacks such as `_ready` already reach the base script. Do **not** call `._ready()` from an extension's `_ready()`: it runs the base setup a second time (`player.gd` asserts in `init_effect_behaviors`).
 - Install happens **after all mods' `_init()`**. Register in `_init()`, not `_ready()`.
 - Multiple mods extending the same script stack by inheritance chain, then mod load order.
 - Vanilla files cannot be overwritten; packs mount with `replace_files=false`.

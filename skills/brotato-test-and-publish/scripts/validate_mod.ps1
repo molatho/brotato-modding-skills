@@ -9,6 +9,7 @@
 #
 # Usage:
 #   validate_mod.ps1 <mod-folder> [-Project <recovered project>]
+#   validate_mod.ps1 -All [workspace-root] [-Project <recovered project>]
 #
 # Exit code 0 = no errors, 1 = at least one error, 2 = usage/IO error.
 # Windows PowerShell 5.1 compatible.
@@ -16,13 +17,56 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)][string]$ModFolder = '',
-    [string]$Project = ''
+    [string]$Project = '',
+    [switch]$All
 )
 
 $ErrorActionPreference = 'Continue'
 
+function Test-IsLinkPath([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if ($null -eq $item) { return $false }
+    return [bool]($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+}
+
+if ($All) {
+    $rootArg = if ($ModFolder -ne '') { $ModFolder } else { (Get-Location).Path }
+    if (-not (Test-Path -LiteralPath $rootArg -PathType Container)) {
+        Write-Host "ERROR: workspace root does not exist: $rootArg"
+        exit 2
+    }
+    $rootPath = (Resolve-Path -LiteralPath $rootArg).Path
+    $modsRoot = if ((Split-Path -Leaf $rootPath) -eq 'mods-unpacked') { $rootPath } else { Join-Path $rootPath 'mods-unpacked' }
+    if (-not (Test-Path -LiteralPath $modsRoot -PathType Container)) {
+        Write-Host "ERROR: mods-unpacked/ not found under: $rootArg"
+        exit 2
+    }
+    $modDirs = @(Get-ChildItem -LiteralPath $modsRoot -Directory -Force -ErrorAction SilentlyContinue |
+        Where-Object {
+            -not $_.Name.StartsWith('.') -and
+            -not (Test-IsLinkPath $_.FullName) -and
+            (Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json') -PathType Leaf)
+        } | Sort-Object Name)
+    if ($modDirs.Count -eq 0) {
+        Write-Host "ERROR: no own mods found under $modsRoot"
+        exit 1
+    }
+    Write-Host "Validating all own mods under $modsRoot"
+    $sawValidation = $false
+    $sawUsage = $false
+    foreach ($modDir in $modDirs) {
+        & $PSCommandPath $modDir.FullName -Project $Project
+        if ($LASTEXITCODE -eq 1) { $sawValidation = $true }
+        elseif ($LASTEXITCODE -ne 0) { $sawUsage = $true }
+    }
+    if ($sawValidation) { exit 1 }
+    if ($sawUsage) { exit 2 }
+    exit 0
+}
+
 if ($ModFolder -eq '') {
     Write-Host 'Usage: validate_mod.ps1 <mod-folder> [-Project <recovered project>]'
+    Write-Host '       validate_mod.ps1 -All [workspace-root] [-Project <recovered project>]'
     exit 2
 }
 

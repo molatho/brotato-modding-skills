@@ -3,8 +3,10 @@
 # lookup + unlock APIs (the pattern reference mods use for lookup logging).
 # The test launcher (scripts/launch_test.*) sets BROTATO_SMOKE_TEST=1 and
 # BROTATO_SMOKE_TEST_OUT=<json path>; without those variables this node does nothing.
-# This only checks content registration/unlock state. For a live run with log
-# scanning, use the separate playtest.gd helper.
+# With launch_test --mod <id>, BROTATO_SMOKE_TEST_MOD is also set and this helper
+# does nothing when its mod_id does not match, so all-mods runs only check the
+# target mod's helper. This only checks content registration/unlock state. For
+# a live run with log scanning, use the separate playtest.gd helper.
 #
 # From mod_main.gd::_ready():
 #   if OS.get_environment("BROTATO_SMOKE_TEST") == "1":
@@ -28,6 +30,10 @@ var wait_seconds := 0.75
 
 func _ready() -> void:
     if OS.get_environment("BROTATO_SMOKE_TEST") != "1":
+        queue_free()
+        return
+    var target_mod := OS.get_environment("BROTATO_SMOKE_TEST_MOD")
+    if target_mod != "" and target_mod != mod_id:
         queue_free()
         return
     call_deferred("_run")

@@ -7,7 +7,7 @@ description: Create, scaffold, or validate a new Brotato mod project — manifes
 
 Create a mod that the loader accepts. Most "mod doesn't load" problems are wrong here, not in the code.
 
-**Workspace:** if `.brotato.json` exists at the workspace root (see the `brotato-workspace` skill), create the mod under `<workspace>/<paths.mods>` — standard: `mods-unpacked/`. Without a marker, use the path the user gives or the project's `mods-unpacked/`.
+**Workspace:** if `.brotato.json` exists at the workspace root (see the `brotato-workspace` skill), create the mod under `<workspace>/<paths.mods>` — standard: `mods-unpacked/`. Without a marker, use the path the user gives or the project's `mods-unpacked/`. In an existing workspace, `brotato-workspace`'s `mods new <Namespace> <Name>` creates the minimal shell (manifest, `mod_main.gd`, `.brotato-playtest.json`, per-mod changelog) so you do not copy files by hand; use this skill for the full layout, manifest rules, and details.
 
 **No-trust fallback:** if the user or environment won't run scripts from this repository, perform
 the manifest checks manually using `scripts/README.md` instead of the validator scripts.
@@ -42,6 +42,7 @@ Choose `namespace` (you) and `name` (the mod); the folder is `<mods>/<namespace>
 mods-unpacked/MyName-CoolThing/
 ├── manifest.json
 ├── mod_main.gd
+├── .brotato-playtest.json # optional per-mod playtest recipe (excluded from zips)
 ├── extensions/            # only if you patch vanilla scripts
 ├── translations/          # only if you add text
 └── content/               # .tres payload if you add content

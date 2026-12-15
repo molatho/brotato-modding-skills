@@ -9,14 +9,17 @@ The layout this suite proposes (only when the user agrees) and records in `.brot
 | `.game/` | Recovered Godot 3.6 project: `project.godot`, `steam_data.json`, `main.tscn`, `singletons/`, `addons/mod_loader/`, … | no | `brotato-mod-setup` (GDRE recovery) |
 | `.game/mods-unpacked` | Editor view of the mods, `res://mods-unpacked/` — junction/symlink to `../mods-unpacked`, or a synced copy | no (inside `.game`) | `workspace init`/`link` or `sync` |
 | `.game/.import/` | Godot's own import cache for the whole project | no | Godot editor |
-| `mods-unpacked/` | Mod sources, one folder per `<namespace>-<name>`: `manifest.json`, `mod_main.gd`, `extensions/`, `content/`, `ui/`, `translations/`, asset files + their `<asset>.import` sidecars | yes | the modder and the skills |
+| `mods-unpacked/` | Mod sources, one folder per `<namespace>-<name>`: `manifest.json`, `mod_main.gd`, `.brotato-playtest.json`, `extensions/`, `content/`, `ui/`, `translations/`, asset files + their `<asset>.import` sidecars | yes | the modder and the skills (`mods new` scaffolds a minimal shell) |
 | `.tools/` | GDRE, GodotSteam editor, steamcmd, Steam Workshop downloader, scratch downloads | no | `brotato-mod-setup` / the modder |
 | `.deps/` | Git clones of dependency mod repositories; each mod folder inside is linked into `mods-unpacked/` | no | `workspace deps add` / `deps sync` |
 | `.import/` | Staging: only the compiled import-cache files referenced by the mods' `.import` sidecars, for the zip root | no | `workspace stage-imports` |
 | `dist/` | Built mod zips | no | packaging |
-| `docs/` | Optional notes, changelogs, design docs | user's choice | the modder |
+| `docs/` | Optional notes, design docs, and per-mod `docs/mods/<ModId>/CHANGELOG.md` | user's choice (commit per-mod changelogs) | the modder / `mods new` |
 | `.brotato.json` | Layout marker + `deps` array of dependency repository URLs | yes | `workspace init`, `deps add`, or the agent for custom layouts |
 | `.gitignore` | Ignores `.game/`, `.tools/`, `.import/`, `dist/`, `.deps/` and the emitted dependency link names | yes | `workspace init` / `deps` |
+
+`.brotato-playtest.json` inside a mod folder is developer metadata; `brotato-test-and-publish`'s
+build script excludes all `.brotato-*` files from release zips.
 
 ## `.brotato.json`
 
@@ -95,6 +98,8 @@ bash    scripts/workspace.sh  init  <workspace> [--no-link]
 | `deps sync` | Clone missing repositories listed in `.brotato.json`, `git pull --ff-only` the existing ones, then link and check |
 | `deps link` | (Re)create the dependency links from the repo clones already under `.deps/` (no network) |
 | `deps list` | Show the listed repositories (cloned or not) and the current dependency links |
+| `mods list` | Show real own mods (dependency links skipped): version, required/optional deps, missing required deps, playtest recipe state and id/folder mismatches |
+| `mods new <Namespace> <Name>` | Create a minimal own-mod shell: manifest, `mod_main.gd`, `.brotato-playtest.json`, and `docs/mods/<Id>/CHANGELOG.md` |
 
 ## Dependencies
 

@@ -55,6 +55,11 @@ default; point it at dedicated shadow art if you want a separate shape.
 separate; body art should match the vanilla layering and anchor, not try to replace the whole
 scene. Overlay `item_appearances` can still be used on top of the custom body.
 
+**Do not call `._ready()` in the extension's `_ready()`.** The base `_ready` still runs; an
+explicit call runs it twice, and vanilla `player.gd` asserts in
+`init_effect_behaviors()` (`init_effect_behaviors should only be called once`). The local
+examples omit the super call.
+
 ## Scaling — do not scale the node
 
 The player's `AnimationPlayer` owns these properties:
@@ -77,6 +82,7 @@ size; do not rely on a node-scale override in a script.
 - [ ] The player extension restores the default body **and shadow** for all other characters.
 - [ ] The preview extension restores both default textures when switching away.
 - [ ] The custom shadow matches the custom body silhouette (or uses dedicated shadow art).
+- [ ] The extensions do not call `._ready()` from their `_ready()` override.
 - [ ] Size is in the texture (1.2× if needed), not in a runtime node scale.
 - [ ] Test both the in-run character and the selection-screen preview after
       switching from another character back to the custom one.

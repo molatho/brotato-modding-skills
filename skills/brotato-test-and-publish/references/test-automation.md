@@ -9,15 +9,16 @@ conceptual arguments; PowerShell uses `-Name` flags and the others use `--name` 
 
 ```bash
 python scripts/launch_test.py <workspace> [--project <project>] [--godot <exe>] \
-    [--no-window] [--smoke] [--smoke-out <json>] \
+    [--no-window] [--mod <ModId>] [--all-mods] [--smoke] [--smoke-out <json>] \
     [--playtest] [--playtest-seconds SECONDS] [--playtest-out <json>] [--timeout SECONDS]
 
 powershell -ExecutionPolicy Bypass -File scripts/launch_test.ps1 <workspace> \
-    [-Project <project>] [-Godot <exe>] [-NoWindow] [-Smoke] [-SmokeOut <json>] \
-    [-Playtest] [-PlaytestSeconds SECONDS] [-PlaytestOut <json>] [-Timeout SECONDS]
+    [-Project <project>] [-Godot <exe>] [-NoWindow] [-Mod <ModId>] [-AllMods] \
+    [-Smoke] [-SmokeOut <json>] [-Playtest] [-PlaytestSeconds SECONDS] \
+    [-PlaytestOut <json>] [-Timeout SECONDS]
 
 bash scripts/launch_test.sh <workspace> [--project <project>] [--godot <exe>] \
-    [--no-window] [--smoke] [--smoke-out <json>] \
+    [--no-window] [--mod <ModId>] [--all-mods] [--smoke] [--smoke-out <json>] \
     [--playtest] [--playtest-seconds SECONDS] [--playtest-out <json>] [--timeout SECONDS]
 ```
 
@@ -48,6 +49,56 @@ and extension diagnostics.
 
 Do **not** start GodotSteam with `--path` directly if you are not sure `steam_appid.txt` exists;
 that is the situation that terminates the recovered process and launches the installed game.
+
+## Mod selection and per-mod recipes
+
+When the workspace has several mods under `mods-unpacked/`, `launch_test` can select the active mod
+set. It scans each directory with a `manifest.json` (including dependency links), reads
+`dependencies`, and writes `<workspace>/.tools/test-user/Brotato/mod_user_profiles.json` before
+launch. ModLoader applies that isolated profile's `is_active` flags.
+
+- `--mod <ModId>` (`-Mod`, `--mod`) activates the target and its **required** dependency closure
+  only. It refuses an unknown target; a missing required dependency is an error. Optional
+  dependencies are not loaded.
+- `--all-mods` (`-AllMods`, `--all-mods`) activates every mod in `mods-unpacked/`. With `--mod` on
+  the same command, the target's recipe/helper is still used, but all mods load (integration mode).
+- With neither flag, all mods are active. This matches the pre-multi-mod behavior.
+- The profile is rewritten on every launch, so a previous isolated run does not silently disable
+  mods in the next run.
+- Inactive mods are not initialized, but ModLoader still reads every manifest. A missing required
+  dependency on an inactive mod can still appear as a `ModLoader:Dependency` error, so keep
+  workspace dependencies present (`brotato-workspace` `mods list` reports missing ones).
+
+`--mod` also directs test helpers to the target. The launcher sets
+`BROTATO_SMOKE_TEST_MOD=<ModId>` / `BROTATO_PLAYTEST_MOD=<ModId>`; the local helper examples check
+those variables and `queue_free()` when their own `mod_id` differs. That lets a single all-mods run
+execute only the target mod's helper.
+
+### Per-mod playtest recipe
+
+File: `mods-unpacked/<ModId>/.brotato-playtest.json`
+
+```json
+{
+  "character": "character_my_character",
+  "items": ["item_my_thing"],
+  "weapons": ["weapon_my_weapon"],
+  "seconds": 12
+}
+```
+
+- Required: `character` (non-empty string).
+- Optional: `items` and `weapons` (arrays of strings, default `[]`); `seconds` (integer >= 1,
+  default 12).
+- This file is developer metadata; `build_mod` excludes every `.brotato-*` file, and the manual
+  build fallback says to leave it out.
+- With `--mod <ModId> --playtest`, the launcher reads it and supplies defaults through
+  `BROTATO_PLAYTEST_CHARACTER`, `..._ITEMS`, `..._WEAPONS`, and `..._SECONDS`. Explicit environment
+  variables for character/items/weapons win; `--playtest-seconds` wins for seconds.
+- A missing recipe prints a warning and leaves the playtest helper's own defaults/env active. An
+  invalid recipe is an error. Without `--mod`, no recipe is loaded.
+- The helper's item/weapon environment handling uses `OS.has_environment`, so an explicit empty
+  recipe array clears the helper's built-in defaults.
 
 ## Translation CSV import
 
@@ -116,10 +167,13 @@ arrays (unless `require_unlocked = false`), checks that the content set id is in
 Run it through the safe launcher:
 
 ```bash
-python  scripts/launch_test.py <workspace> --smoke --no-window
-powershell -ExecutionPolicy Bypass -File scripts/launch_test.ps1 <workspace> -Smoke -NoWindow
-bash    scripts/launch_test.sh <workspace> --smoke --no-window
+python  scripts/launch_test.py <workspace> --mod <ModId> --smoke --no-window
+powershell -ExecutionPolicy Bypass -File scripts/launch_test.ps1 <workspace> -Mod <ModId> -Smoke -NoWindow
+bash    scripts/launch_test.sh <workspace> --mod <ModId> --smoke --no-window
 ```
+
+The smoke helper also honours `BROTATO_SMOKE_TEST_MOD`; add `--all-mods` only when the target's
+helper should be the one that runs while every workspace mod is active.
 
 Exit 0 means the result file exists and contains `"ok": true`; exit 1 means a missing result,
 timed-out run, or a failed check. The checks are deliberately runtime assertions: a static
@@ -149,23 +203,32 @@ func _ready() -> void:
   (JSON `ok: false`, `missing` entries) if any configured id is missing.
 - It resets `RunData`, adds the character and its starting weapons/items, adds the configured
   items/weapons, changes to `MenuData.game_scene`, then waits for `BROTATO_PLAYTEST_SECONDS` (the
-  launcher sets it from `--playtest-seconds`; default 12).
+  launcher sets it from `--playtest-seconds`, the inherited environment, the target mod's recipe,
+  or the default 12).
 - It writes `BROTATO_PLAYTEST_OUT` (default
   `<workspace>/.tools/test-results/playtest.json`), prints a marker, and quits.
 - The launcher scans the current `godot.log` and `modloader.log` for runtime errors. It ignores the
   known engine shutdown-only lines (`Condition "_first != nullptr"`, object/resource cleanup,
   memory-pool cleanup) and fails on any remaining `SCRIPT ERROR`/`ERROR`/`FATAL` line.
-- Configure the scenario in the hook or override it from the environment:
-  `BROTATO_PLAYTEST_CHARACTER`, `BROTATO_PLAYTEST_WEAPONS` (comma-separated ids),
-  `BROTATO_PLAYTEST_ITEMS` (comma-separated ids), `BROTATO_PLAYTEST_SECONDS`.
+- Configure the scenario with the target's
+  `mods-unpacked/<ModId>/.brotato-playtest.json` (`--mod`), in the hook, or override it from the
+  environment: `BROTATO_PLAYTEST_CHARACTER`, `BROTATO_PLAYTEST_WEAPONS` (comma-separated ids),
+  `BROTATO_PLAYTEST_ITEMS` (comma-separated ids), `BROTATO_PLAYTEST_SECONDS`. The helper also
+  honours `BROTATO_PLAYTEST_MOD` so only the targeted mod's helper runs in an all-mods launch.
+- Explicit environment values beat the recipe for character/items/weapons; for seconds the order
+  is `--playtest-seconds` > inherited `BROTATO_PLAYTEST_SECONDS` > recipe `seconds` > 12. The
+  helper's presence-based handling means `"items": []` clears built-in defaults.
 
 Run it through the same safe launcher:
 
 ```bash
-python  scripts/launch_test.py <workspace> --playtest --no-window
-powershell -ExecutionPolicy Bypass -File scripts/launch_test.ps1 <workspace> -Playtest -NoWindow
-bash    scripts/launch_test.sh <workspace> --playtest --no-window
+python  scripts/launch_test.py <workspace> --mod <ModId> --playtest --no-window
+powershell -ExecutionPolicy Bypass -File scripts/launch_test.ps1 <workspace> -Mod <ModId> -Playtest -NoWindow
+bash    scripts/launch_test.sh <workspace> --mod <ModId> --playtest --no-window
 ```
+
+Add `--all-mods` to load every mod while keeping the target recipe/helper. Use isolated mode for a
+normal per-mod regression check and all-mods for local mod-to-mod integration.
 
 Exit 0 means the result contains `"ok": true`, the run reached the end of the wait, and the logs
 had no unignored errors. A missing helper/hook, a missing configured id, a scene-change failure, or

@@ -11,6 +11,8 @@ Usage:
     python workspace.py deps sync [workspace-root]
     python workspace.py deps link [workspace-root]
     python workspace.py deps list [workspace-root]
+    python workspace.py mods list [workspace-root]
+    python workspace.py mods new  <Namespace> <Name> [workspace-root]
 
 Commands:
     init           create the layout, .brotato.json, .gitignore entries, editor link
@@ -23,6 +25,8 @@ Commands:
     deps sync      clone missing repositories listed in .brotato.json and pull the existing ones
     deps link      (re)create links for the repositories already cloned under .deps/
     deps list      show listed repositories and currently linked dependency mods
+    mods list      show the real (non-link) mods in mods-unpacked/ with version, deps and recipe state
+    mods new       create a minimal own-mod shell (manifest, mod_main, playtest recipe, changelog)
 
 Standard layout (paths relative to the workspace root; default = current directory):
     .game/          recovered Godot project (generated, not committed)
@@ -61,6 +65,10 @@ DIRS = {
 }
 MARKER = ".brotato.json"
 GITIGNORE_LINES = [".game/", ".tools/", ".import/", "dist/", ".deps/"]
+MOD_ID_PART_RE = re.compile(r"^[A-Za-z0-9_]{3,}$")
+PLAYTEST_RECIPE = ".brotato-playtest.json"
+DEFAULT_MOD_LOADER_VERSION = "6.3.0"
+DEFAULT_GAME_VERSION = "1.2.0.6"
 
 
 def marker_data() -> dict:
@@ -349,6 +357,147 @@ def is_link(path: Path) -> bool:
     return False
 
 
+def own_mod_dirs(root: Path) -> list:
+    """Real (non-link) mod folders under mods-unpacked/ that have a manifest."""
+    mods_dir = root / DIRS["mods"]
+    found = []
+    if not mods_dir.is_dir():
+        return found
+    for entry in sorted(mods_dir.iterdir(), key=lambda p: p.name):
+        if entry.name.startswith(".") or not entry.is_dir() or is_link(entry):
+            continue
+        if (entry / "manifest.json").is_file():
+            found.append(entry)
+    return found
+
+
+def read_manifest(entry: Path):
+    try:
+        data = json.loads((entry / "manifest.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        return None, str(exc)
+    if not isinstance(data, dict):
+        return None, "manifest.json is not a JSON object"
+    return data, None
+
+
+def string_list(value) -> list:
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def mods_list(root: Path) -> int:
+    mods_dir = root / DIRS["mods"]
+    if not mods_dir.is_dir():
+        print("ERROR: mods-unpacked/ is missing: %s" % mods_dir)
+        return 2
+    own = own_mod_dirs(root)
+    if not own:
+        print("no own mods found under %s" % mods_dir)
+        return 0
+    present = {entry.name for entry in mods_dir.iterdir() if entry.is_dir()}
+    print("Workspace: %s" % root)
+    print("Own mods (%d):" % len(own))
+    for entry in own:
+        data, error = read_manifest(entry)
+        if data is None:
+            print("  %s  ERROR: %s" % (entry.name, error))
+            continue
+        version = data.get("version_number") if isinstance(data.get("version_number"), str) else "?"
+        required = string_list(data.get("dependencies"))
+        optional = string_list(data.get("optional_dependencies"))
+        missing = [dep for dep in required if dep not in present]
+        manifest_id = "%s-%s" % (data.get("namespace", ""), data.get("name", ""))
+        line = "  %s  %s  deps: %s" % (
+            entry.name,
+            version,
+            ", ".join(required) if required else "none",
+        )
+        if optional:
+            line += "  optional: " + ", ".join(optional)
+        recipe = "yes" if (entry / PLAYTEST_RECIPE).is_file() else "no"
+        line += "  recipe: " + recipe
+        if missing:
+            line += "  MISSING: " + ", ".join(missing)
+        print(line)
+        if manifest_id != entry.name and data.get("namespace") and data.get("name"):
+            print("      warn: manifest id is %s, folder is %s" % (manifest_id, entry.name))
+    return 0
+
+
+def mods_new(root: Path, namespace: str, name: str) -> int:
+    if not root.is_dir():
+        print("ERROR: workspace root does not exist: %s" % root)
+        return 2
+    if not (root / MARKER).is_file():
+        print("ERROR: .brotato.json not found; run init first")
+        return 1
+    mods_dir = root / DIRS["mods"]
+    if not mods_dir.is_dir():
+        print("ERROR: mods-unpacked/ is missing; run init first")
+        return 1
+    if not MOD_ID_PART_RE.match(namespace) or not MOD_ID_PART_RE.match(name):
+        print("ERROR: namespace and name must match ^[A-Za-z0-9_]{3,}$")
+        return 1
+    mod_id = "%s-%s" % (namespace, name)
+    folder = mods_dir / mod_id
+    if folder.exists() or is_link(folder):
+        print("ERROR: mod folder already exists: %s" % folder)
+        return 1
+
+    manifest = {
+        "name": name,
+        "namespace": namespace,
+        "version_number": "0.1.0",
+        "website_url": "",
+        "description": "TODO: describe this mod.",
+        "dependencies": [],
+        "extra": {
+            "godot": {
+                "authors": ["TODO"],
+                "compatible_mod_loader_version": [DEFAULT_MOD_LOADER_VERSION],
+                "compatible_game_version": [DEFAULT_GAME_VERSION],
+            }
+        },
+    }
+    mod_main = '''extends Node
+
+const MOD_ID := "%s"
+const LOG_NAME := "%s:Main"
+
+
+func _init() -> void:
+    # Install script extensions here only; content registration belongs after
+    # autoloads exist (_ready() + call_deferred).
+    ModLoaderLog.info("Loaded " + MOD_ID, LOG_NAME)
+''' % (mod_id, name)
+    playtest = {
+        "character": "character_well_rounded",
+        "items": [],
+        "weapons": [],
+        "seconds": 12,
+    }
+    docs_dir = root / "docs" / "mods" / mod_id
+    try:
+        folder.mkdir(parents=True)
+        with open(folder / "manifest.json", "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(manifest, indent=2) + "\n")
+        with open(folder / "mod_main.gd", "w", encoding="utf-8", newline="\n") as f:
+            f.write(mod_main)
+        with open(folder / PLAYTEST_RECIPE, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(playtest, indent=2) + "\n")
+        docs_dir.mkdir(parents=True, exist_ok=True)
+        with open(docs_dir / "CHANGELOG.md", "w", encoding="utf-8", newline="\n") as f:
+            f.write("# %s changelog\n\n## Unreleased\n" % mod_id)
+    except OSError as exc:
+        print("ERROR: could not create mod files: %s" % exc)
+        return 2
+    print("created mod: %s" % folder)
+    print("created recipe: %s" % (folder / PLAYTEST_RECIPE))
+    print("created changelog: %s" % (docs_dir / "CHANGELOG.md"))
+    print("next: edit manifest.json (authors/description), implement mod_main.gd, then validate/build/test")
+    return 0
+
+
 def make_link(root: Path) -> str:
     link = root / DIRS["game"] / "mods-unpacked"
     target = root / DIRS["mods"]
@@ -521,6 +670,31 @@ def main(argv: list) -> int:
     args = argv[1:]
     no_link = "--no-link" in args
     args = [a for a in args if a != "--no-link"]
+
+    if command == "mods":
+        if not args:
+            print("ERROR: mods needs an action: list | new")
+            return 2
+        action = args[0]
+        rest = args[1:]
+        if action == "list":
+            root = Path(rest[0]).expanduser().resolve() if rest else Path.cwd().resolve()
+            if not root.is_dir():
+                print("ERROR: workspace root does not exist: %s" % root)
+                return 2
+            return mods_list(root)
+        if action == "new":
+            if len(rest) < 2:
+                print("ERROR: mods new needs <Namespace> <Name> [workspace-root]")
+                return 2
+            namespace, name = rest[0], rest[1]
+            root = Path(rest[2]).expanduser().resolve() if len(rest) > 2 else Path.cwd().resolve()
+            if len(rest) > 3:
+                print("ERROR: too many arguments for mods new")
+                return 2
+            return mods_new(root, namespace, name)
+        print("Unknown mods action: %s" % action)
+        return 2
 
     if command == "deps":
         if not args:

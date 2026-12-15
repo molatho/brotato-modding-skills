@@ -20,7 +20,7 @@ ModLoaderStore.saved_scripts[parent_script.resource_path].append(child_script)
 child_script.take_over_path(parent_script.resource_path)
 ```
 
-`take_over_path` makes every existing and future instance of the vanilla script use your subclass. Calling the original uses Godot 3 super syntax: **`.method_name(args)`**, not `super.method_name()`.
+`take_over_path` makes every existing and future instance of the vanilla script use your subclass. Calling the original uses Godot 3 super syntax: **`.method_name(args)`**, not `super.method_name()`. Notification callbacks are different: `_ready` already reaches the base script, so an extension's `_ready()` must not call `._ready()` (that runs the base setup twice; vanilla `player.gd` asserts in `init_effect_behaviors`).
 
 Install it from `mod_main.gd::_init()`:
 

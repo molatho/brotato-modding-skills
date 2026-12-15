@@ -31,6 +31,11 @@
 | Launching the editor binary restarts the real game | `Restarting game over Steam...` | `steam_appid.txt` is missing from the project root; use `launch_test`, which creates it. |
 | Real save/profile changed by a test | — | You launched without isolation; use `launch_test` (`APPDATA`/`XDG_DATA_HOME` → `.tools/test-user`). |
 | Crash when continuing a run | — | Start a **fresh run** after changing the mod set. |
+| `--mod` rejected | `ERROR: unknown mod for --mod: …` | The target id is the folder name; list own mods with `brotato-workspace`'s `mods list`. |
+| Isolated test fails on dependencies | `ERROR: --mod … has missing required dependencies: …` | `deps sync` / `deps add` the required deps. Required deps are inside the target closure; optional deps are not loaded. |
+| Playtest uses the wrong scenario | launcher prints no `playtest recipe:` | Use `--mod <ModId> --playtest`; explicit `BROTATO_PLAYTEST_*` env vars override character/items/weapons and `--playtest-seconds` overrides `seconds`. |
+| All-mods target helper does not run | no `BROTATO_*_TEST` helper output | Add `--mod <ModId>`; helper examples check `BROTATO_SMOKE_TEST_MOD` / `BROTATO_PLAYTEST_MOD`. |
+| Playtest fails on `init_effect_behaviors should only be called once` | assertion in `player.gd` | A script extension's `_ready()` called `._ready()`; remove the super call (the base `_ready` already runs). |
 | Content smoke passes, but a live run logs errors | `SCRIPT ERROR: …` or `ERROR: Invalid …` only after the run starts | Run `launch_test --playtest` with the custom character/items/weapons that reach the changed code; fix the runtime path and rerun both modes. |
 | Playtest has no result | `PLAYTEST FAIL: no result file written` | Add the `BROTATO_PLAYTEST` hook, or fix the configured character/item/weapon ids; the helper can also reject missing ids in its result. |
 | Playtest reports only shutdown messages | `Condition "_first != nullptr"` / `MemoryPool` / resource cleanup at exit | These are known engine shutdown noise and are ignored; look for any remaining error lines. |
@@ -56,6 +61,6 @@
 ## Iterate quickly
 
 - **Editor loop**: F5 with unpacked `mods-unpacked/`; DebugService for injected items/weapons, starting wave/gold, instant waves, no enemies.
-- **Automated editor loop**: `launch_test` in an isolated profile, optionally `--smoke` for content and `--playtest` for a live run; `import_assets` for CSV translation import.
+- **Automated editor loop**: `launch_test` in an isolated profile, optionally `--smoke` for content and `--playtest` for a live run; `--mod <ModId>` tests the target plus required deps, `--all-mods` tests integration with every workspace mod; `import_assets` for CSV translation import.
 - **Packaged loop**: same zip into the subscribed workshop content folder, launch from Steam, read `modloader.log`.
 - Always check `modloader.log` for the extension install lines before assuming your code is not running.

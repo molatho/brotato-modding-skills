@@ -2,6 +2,7 @@
 #
 # Usage:
 #   build_mod.ps1 <mod-folder> [-Project <recovered project>] [-Out <dist folder>]
+#   build_mod.ps1 -All [workspace-root] [-Project <recovered project>] [-Out <dist folder>]
 #
 # Zip root: mods-unpacked/<namespace>-<name>/... and .import/<cache files>.
 # The builder re-opens the zip and verifies the layout and referenced import files.
@@ -13,7 +14,8 @@
 param(
     [Parameter(Position = 0)][string]$ModFolder = '',
     [string]$Project = '',
-    [string]$Out = ''
+    [string]$Out = '',
+    [switch]$All
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,8 +23,50 @@ Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
+function Test-IsLinkPath([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if ($null -eq $item) { return $false }
+    return [bool]($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+}
+
+if ($All) {
+    $rootArg = if ($ModFolder -ne '') { $ModFolder } else { (Get-Location).Path }
+    if (-not (Test-Path -LiteralPath $rootArg -PathType Container)) {
+        Write-Host "ERROR: workspace root does not exist: $rootArg"
+        exit 2
+    }
+    $rootPath = (Resolve-Path -LiteralPath $rootArg).Path
+    $modsRoot = if ((Split-Path -Leaf $rootPath) -eq 'mods-unpacked') { $rootPath } else { Join-Path $rootPath 'mods-unpacked' }
+    if (-not (Test-Path -LiteralPath $modsRoot -PathType Container)) {
+        Write-Host "ERROR: mods-unpacked/ not found under: $rootArg"
+        exit 2
+    }
+    $modDirs = @(Get-ChildItem -LiteralPath $modsRoot -Directory -Force -ErrorAction SilentlyContinue |
+        Where-Object {
+            -not $_.Name.StartsWith('.') -and
+            -not (Test-IsLinkPath $_.FullName) -and
+            (Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json') -PathType Leaf)
+        } | Sort-Object Name)
+    if ($modDirs.Count -eq 0) {
+        Write-Host "ERROR: no own mods found under $modsRoot"
+        exit 1
+    }
+    Write-Host "Building all own mods under $modsRoot"
+    $sawValidation = $false
+    $sawUsage = $false
+    foreach ($modDir in $modDirs) {
+        & $PSCommandPath $modDir.FullName -Project $Project -Out $Out
+        if ($LASTEXITCODE -eq 1) { $sawValidation = $true }
+        elseif ($LASTEXITCODE -ne 0) { $sawUsage = $true }
+    }
+    if ($sawValidation) { exit 1 }
+    if ($sawUsage) { exit 2 }
+    exit 0
+}
+
 if ($ModFolder -eq '') {
     Write-Host 'Usage: build_mod.ps1 <mod-folder> [-Project <recovered project>] [-Out <dist folder>]'
+    Write-Host '       build_mod.ps1 -All [workspace-root] [-Project <recovered project>] [-Out <dist folder>]'
     exit 2
 }
 if (-not (Test-Path -LiteralPath $ModFolder)) {
@@ -137,6 +181,7 @@ try {
     $modDest = Join-Path (Join-Path $temp 'mods-unpacked') $modId
     New-Item -ItemType Directory -Force -Path $modDest | Out-Null
     Copy-Item -Path (Join-Path $modDir '*') -Destination $modDest -Recurse -Force
+    Get-ChildItem -LiteralPath $modDest -Recurse -File -Filter '.brotato-*' -ErrorAction SilentlyContinue | Remove-Item -Force
     $importDest = Join-Path $temp '.import'
     if ($needed.Count -gt 0) {
         New-Item -ItemType Directory -Force -Path $importDest | Out-Null
@@ -193,7 +238,7 @@ if ($errors.Count -gt 0) {
     exit 1
 }
 
-$modFileCount = @(Get-ChildItem -LiteralPath $modDir -Recurse -File).Count
+$modFileCount = @(Get-ChildItem -LiteralPath $modDir -Recurse -File | Where-Object { $_.Name -notlike '.brotato-*' }).Count
 Write-Host "Built: $outZip"
 Write-Host "  mod files: $modFileCount"
 Write-Host "  import cache files: $($needed.Count)"

@@ -10,6 +10,8 @@
 # Do NOT set the node's scale for a larger character: the AnimationPlayer animates
 # Animation/Sprite:scale and Animation:scale, so runtime scale is overwritten.
 # Upscale the texture asset itself instead (see references/character-visuals.md).
+# Do not call ._ready() from the _ready() override: the base player._ready() still
+# runs, and calling it explicitly runs init_effect_behaviors() twice (asserts).
 extends "res://entities/units/player/player.gd"
 
 const CHARACTER_ID := "character_my_character"
@@ -25,7 +27,6 @@ var _default_shadow_texture: Texture
 
 
 func _ready() -> void:
-    ._ready()
     _body_sprite = ($Animation/Sprite) as Sprite
     _shadow_sprite = ($Animation/Shadow) as Sprite
     _default_body_texture = _body_sprite.texture

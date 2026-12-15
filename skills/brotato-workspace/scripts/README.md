@@ -3,7 +3,7 @@
 The files in this directory (`workspace.py`, `workspace.ps1`, `workspace.sh`) are conveniences. If
 you or the user do not want to execute code from this repository, perform the equivalent steps
 below by hand. Run commands from the workspace root and use the Windows or POSIX form for your
-host. `init`, `link`, `sync`, `check`, `stage-imports`, and `deps ...` are all covered.
+host. `init`, `link`, `sync`, `check`, `stage-imports`, `deps ...`, and `mods ...` are all covered.
 
 ## Standard layout
 
@@ -13,7 +13,8 @@ host. `init`, `link`, `sync`, `check`, `stage-imports`, and `deps ...` are all c
 ├── .tools/                GodotSteam, GDRE, other tools
 ├── .deps/                 git clones of dependency repositories (gitignored)
 ├── .import/               import-cache staging for packaging
-├── mods-unpacked/         your mod sources (committed)
+├── mods-unpacked/         your mod sources (committed); each mod may have .brotato-playtest.json
+├── docs/mods/             per-mod changelogs (optional, committed)
 ├── dist/                  built zips
 ├── .brotato.json          layout marker
 └── .gitignore
@@ -137,6 +138,83 @@ This prepares compiled import-cache files for packaging. It does not build the z
    - PowerShell: `New-Item -ItemType Directory -Force .import` and copy each file with
      `Copy-Item ".game\.import\<name>" ".import\<name>"`.
 5. If no `.import` sidecars are found, open the project in the editor before retrying.
+
+## `mods list [workspace]`
+
+1. List the real directories directly under `mods-unpacked/` that contain `manifest.json`, in name
+   order. Skip directory symlinks/junctions (dependency links), dot directories, and any folder
+   without a manifest.
+2. For each own mod, read the manifest and show:
+   - the folder name (the mod id) and `version_number` (or `?` when absent);
+   - required `dependencies` (or `none`);
+   - optional `optional_dependencies` when present;
+   - required dependency ids with no folder in `mods-unpacked/`, labeled `MISSING`;
+   - whether `mods-unpacked/<Id>/.brotato-playtest.json` exists.
+3. Warn when the manifest's `namespace-name` differs from the folder name.
+4. Exclude dependency links from the listing. To include them, list the links separately.
+
+## `mods new <Namespace> <Name> [workspace]`
+
+1. Confirm the workspace has `.brotato.json` and `mods-unpacked/`.
+2. Validate both name parts against `^[A-Za-z0-9_]{3,}$`; the mod id is
+   `<Namespace>-<Name>`. Refuse if `mods-unpacked/<Id>` already exists (including a link).
+3. Create `mods-unpacked/<Id>/`, then write `manifest.json`:
+
+   ```json
+   {
+     "name": "<Name>",
+     "namespace": "<Namespace>",
+     "version_number": "0.1.0",
+     "website_url": "",
+     "description": "TODO: describe this mod.",
+     "dependencies": [],
+     "extra": {
+       "godot": {
+         "authors": ["TODO"],
+         "compatible_mod_loader_version": ["6.3.0"],
+         "compatible_game_version": ["1.2.0.6"]
+       }
+     }
+   }
+   ```
+
+4. Write `mods-unpacked/<Id>/mod_main.gd`:
+
+   ```gdscript
+   extends Node
+
+   const MOD_ID := "<Namespace>-<Name>"
+   const LOG_NAME := "<Name>:Main"
+
+
+   func _init() -> void:
+       # Install script extensions here only; content registration belongs after
+       # autoloads exist (_ready() + call_deferred).
+       ModLoaderLog.info("Loaded " + MOD_ID, LOG_NAME)
+   ```
+
+5. Write the per-mod recipe `mods-unpacked/<Id>/.brotato-playtest.json`:
+
+   ```json
+   {
+     "character": "character_well_rounded",
+     "items": [],
+     "weapons": [],
+     "seconds": 12
+   }
+   ```
+
+6. Create `docs/mods/<Id>/` and write `CHANGELOG.md`:
+
+   ```markdown
+   # <Namespace>-<Name> changelog
+
+   ## Unreleased
+   ```
+
+7. Tell the author to edit `authors`/`description`, implement the mod, and then validate/build/test.
+   The `.brotato-playtest.json` file is workspace metadata; exclude it from release zips (the
+   `brotato-test-and-publish` build fallback documents that exclusion).
 
 ## `deps add <git-url>`
 

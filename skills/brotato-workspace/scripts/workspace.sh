@@ -10,6 +10,8 @@
 #   bash workspace.sh stage-imports [workspace-root]
 #   bash workspace.sh deps add <git-url> [workspace-root]
 #   bash workspace.sh deps sync|link|list [workspace-root]
+#   bash workspace.sh mods list [workspace-root]
+#   bash workspace.sh mods new <Namespace> <Name> [workspace-root]
 #
 # Commands:
 #   init           create dirs, .brotato.json, .gitignore entries and the editor link
@@ -22,6 +24,8 @@
 #   deps sync      clone missing repos listed in .brotato.json and pull existing ones
 #   deps link      (re)create links for clones already under .deps/
 #   deps list      show listed repositories and linked dependency mods
+#   mods list      show real (non-link) own mods with version, deps and recipe state
+#   mods new       create a minimal own-mod shell (manifest, mod_main, playtest recipe, changelog)
 #
 # Standard layout (paths relative to root; default root = current directory):
 #   .game/ .tools/ .deps/ .import/ mods-unpacked/ dist/ .brotato.json
@@ -36,6 +40,9 @@ DIR_DIST="dist"
 DIR_DEPS=".deps"
 MARKER=".brotato.json"
 GITIGNORE_LINES=(".game/" ".tools/" ".import/" "dist/" ".deps/")
+PLAYTEST_RECIPE=".brotato-playtest.json"
+DEFAULT_MOD_LOADER_VERSION="6.3.0"
+DEFAULT_GAME_VERSION="1.2.0.6"
 
 cmd=""
 args=()
@@ -59,6 +66,8 @@ usage() {
     echo "Usage: bash workspace.sh init|link|sync|check|stage-imports [workspace-root] [--no-link]"
     echo "       bash workspace.sh deps add <git-url> [workspace-root]"
     echo "       bash workspace.sh deps sync|link|list [workspace-root]"
+    echo "       bash workspace.sh mods list [workspace-root]"
+    echo "       bash workspace.sh mods new <Namespace> <Name> [workspace-root]"
 }
 
 case "$cmd" in
@@ -68,7 +77,7 @@ case "$cmd" in
         ;;
 esac
 
-if [ "$cmd" != "deps" ]; then
+if [ "$cmd" != "deps" ] && [ "$cmd" != "mods" ]; then
     root="${args[0]:-$PWD}"
     if [ ! -d "$root" ]; then
         if [ "$cmd" = "init" ]; then
@@ -665,6 +674,173 @@ deps_list() {
     fi
 }
 
+mods_list() {
+    local mods_dir="$root/$DIR_MODS"
+    if [ ! -d "$mods_dir" ]; then
+        echo "ERROR: mods-unpacked/ is missing: $mods_dir"
+        return 2
+    fi
+    local own=()
+    local d
+    for d in "$mods_dir"/*; do
+        [ -d "$d" ] || continue
+        [ -L "$d" ] && continue
+        case "$(basename "$d")" in
+            .*) continue ;;
+        esac
+        [ -f "$d/manifest.json" ] || continue
+        own+=("$d")
+    done
+    if [ "${#own[@]}" -eq 0 ]; then
+        echo "no own mods found under $mods_dir"
+        return 0
+    fi
+    echo "Workspace: $root"
+    echo "Own mods (${#own[@]}):"
+    for d in "${own[@]}"; do
+        local modname mf flat namespace name version deps optional
+        modname=$(basename "$d")
+        mf="$d/manifest.json"
+        flat=$(tr -d '\r\n\t ' < "$mf" 2>/dev/null)
+        if [ -z "$flat" ]; then
+            echo "  $modname  ERROR: manifest.json is empty or unreadable"
+            continue
+        fi
+        namespace=$(printf '%s' "$flat" | grep -o '"namespace":"[^"]*"' | head -n 1 | sed 's/^"namespace":"//; s/"$//')
+        name=$(printf '%s' "$flat" | grep -o '"name":"[^"]*"' | head -n 1 | sed 's/^"name":"//; s/"$//')
+        version=$(printf '%s' "$flat" | grep -o '"version_number":"[^"]*"' | head -n 1 | sed 's/^"version_number":"//; s/"$//')
+        [ -n "$version" ] || version="?"
+        deps=$(printf '%s' "$flat" | grep -o '"dependencies":\[[^]]*\]' | head -n 1 | sed 's/^"dependencies":\[//; s/\]$//' | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' || true)
+        optional=$(printf '%s' "$flat" | grep -o '"optional_dependencies":\[[^]]*\]' | head -n 1 | sed 's/^"optional_dependencies":\[//; s/\]$//' | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' || true)
+        local deps_text="none" optional_text="" dep
+        if [ -n "$deps" ]; then
+            deps_text=""
+            while IFS= read -r dep; do
+                [ -n "$dep" ] || continue
+                deps_text="${deps_text:+$deps_text, }$dep"
+            done <<< "$deps"
+        fi
+        if [ -n "$optional" ]; then
+            while IFS= read -r dep; do
+                [ -n "$dep" ] || continue
+                optional_text="${optional_text:+$optional_text, }$dep"
+            done <<< "$optional"
+        fi
+        local missing="" dep
+        while IFS= read -r dep; do
+            [ -n "$dep" ] || continue
+            if [ ! -d "$mods_dir/$dep" ]; then
+                missing="${missing:+$missing, }$dep"
+            fi
+        done <<< "$deps"
+        local recipe="no"
+        [ -f "$d/$PLAYTEST_RECIPE" ] && recipe="yes"
+        local line="  $modname  $version  deps: $deps_text"
+        [ -n "$optional_text" ] && line="$line  optional: $optional_text"
+        line="$line  recipe: $recipe"
+        [ -n "$missing" ] && line="$line  MISSING: $missing"
+        echo "$line"
+        if [ -n "$namespace" ] && [ -n "$name" ] && [ "$namespace-$name" != "$modname" ]; then
+            echo "      warn: manifest id is $namespace-$name, folder is $modname"
+        fi
+    done
+    return 0
+}
+
+mods_new() {
+    local namespace="$1" name="$2"
+    if [ ! -d "$root" ]; then
+        echo "ERROR: workspace root does not exist: $root"
+        return 2
+    fi
+    if [ ! -f "$root/$MARKER" ]; then
+        echo "ERROR: .brotato.json not found; run init first"
+        return 1
+    fi
+    local mods_dir="$root/$DIR_MODS"
+    if [ ! -d "$mods_dir" ]; then
+        echo "ERROR: mods-unpacked/ is missing; run init first"
+        return 1
+    fi
+    case "$namespace" in
+        ''|*[!A-Za-z0-9_]*)
+            echo "ERROR: namespace and name must match ^[A-Za-z0-9_]{3,}$"
+            return 1
+            ;;
+    esac
+    case "$name" in
+        ''|*[!A-Za-z0-9_]*)
+            echo "ERROR: namespace and name must match ^[A-Za-z0-9_]{3,}$"
+            return 1
+            ;;
+    esac
+    if [ "${#namespace}" -lt 3 ] || [ "${#name}" -lt 3 ]; then
+        echo "ERROR: namespace and name must match ^[A-Za-z0-9_]{3,}$"
+        return 1
+    fi
+    local mod_id="$namespace-$name"
+    local folder="$mods_dir/$mod_id"
+    if [ -e "$folder" ] || [ -L "$folder" ]; then
+        echo "ERROR: mod folder already exists: $folder"
+        return 1
+    fi
+    local docs_dir="$root/docs/mods/$mod_id"
+    mkdir -p "$folder" "$docs_dir" || { echo "ERROR: could not create mod files"; return 2; }
+    cat > "$folder/manifest.json" <<EOF || { echo "ERROR: could not create manifest.json"; return 2; }
+{
+  "name": "$name",
+  "namespace": "$namespace",
+  "version_number": "0.1.0",
+  "website_url": "",
+  "description": "TODO: describe this mod.",
+  "dependencies": [],
+  "extra": {
+    "godot": {
+      "authors": [
+        "TODO"
+      ],
+      "compatible_mod_loader_version": [
+        "$DEFAULT_MOD_LOADER_VERSION"
+      ],
+      "compatible_game_version": [
+        "$DEFAULT_GAME_VERSION"
+      ]
+    }
+  }
+}
+EOF
+    cat > "$folder/mod_main.gd" <<EOF || { echo "ERROR: could not create mod_main.gd"; return 2; }
+extends Node
+
+const MOD_ID := "$mod_id"
+const LOG_NAME := "$name:Main"
+
+
+func _init() -> void:
+    # Install script extensions here only; content registration belongs after
+    # autoloads exist (_ready() + call_deferred).
+    ModLoaderLog.info("Loaded " + MOD_ID, LOG_NAME)
+EOF
+    cat > "$folder/$PLAYTEST_RECIPE" <<'EOF' || { echo "ERROR: could not create playtest recipe"; return 2; }
+{
+  "character": "character_well_rounded",
+  "items": [],
+  "weapons": [],
+  "seconds": 12
+}
+EOF
+    cat > "$docs_dir/CHANGELOG.md" <<EOF || { echo "ERROR: could not create changelog"; return 2; }
+# $mod_id changelog
+
+## Unreleased
+EOF
+    echo "created mod: $folder"
+    echo "created recipe: $folder/$PLAYTEST_RECIPE"
+    echo "created changelog: $docs_dir/CHANGELOG.md"
+    echo "next: edit manifest.json (authors/description), implement mod_main.gd, then validate/build/test"
+    return 0
+}
+
 init_workspace() {
     echo "Workspace: $root"
     local d
@@ -706,6 +882,45 @@ case "$cmd" in
     stage-imports)
         stage_imports
         exit 0
+        ;;
+    mods)
+        action="${args[0]:-}"
+        case "$action" in
+            list)
+                root="${args[1]:-$PWD}"
+                if [ ! -d "$root" ]; then
+                    echo "ERROR: workspace root does not exist: $root"
+                    exit 2
+                fi
+                root=$(cd -- "$root" && pwd) || exit 2
+                mods_list
+                exit $?
+                ;;
+            new)
+                if [ "${#args[@]}" -lt 3 ]; then
+                    echo "ERROR: mods new needs <Namespace> <Name> [workspace-root]"
+                    exit 2
+                fi
+                if [ "${#args[@]}" -gt 4 ]; then
+                    echo "ERROR: too many arguments for mods new"
+                    exit 2
+                fi
+                namespace="${args[1]}"
+                name="${args[2]}"
+                root="${args[3]:-$PWD}"
+                if [ ! -d "$root" ]; then
+                    echo "ERROR: workspace root does not exist: $root"
+                    exit 2
+                fi
+                root=$(cd -- "$root" && pwd) || exit 2
+                mods_new "$namespace" "$name"
+                exit $?
+                ;;
+            *)
+                echo "ERROR: mods needs an action: list | new"
+                exit 2
+                ;;
+        esac
         ;;
     deps)
         action="${args[0]:-}"

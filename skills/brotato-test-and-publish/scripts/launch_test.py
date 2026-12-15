@@ -3,6 +3,7 @@
 
 Usage:
     launch_test.py [workspace] [--project DIR] [--godot PATH] [--no-window]
+                   [--mod MOD-ID] [--all-mods]
                    [--smoke] [--smoke-out FILE]
                    [--playtest] [--playtest-seconds SECONDS] [--playtest-out FILE]
                    [--timeout SECONDS]
@@ -13,6 +14,14 @@ Isolation:
     (saves, settings, logs, mod configs) is not the real profile. Settings for
     every known Steam user id are pre-created with fullscreen=false and volume
     0.1 on all channels.
+
+Mod selection:
+    --mod MOD-ID writes an isolated ModLoader user profile enabling only that
+    mod and its required dependency closure; --all-mods enables every mod in
+    mods-unpacked/. When --mod is used, its per-mod .brotato-playtest.json
+    recipe supplies defaults for playtest character/items/weapons/seconds, and
+    the helper target variables only let that mod's smoke/playtest helper run.
+    Without --mod all mods are active and no recipe is loaded.
 
 Smoke mode:
     Sets BROTATO_SMOKE_TEST=1 and BROTATO_SMOKE_TEST_OUT=<file>; the mod's smoke
@@ -44,10 +53,16 @@ SETTINGS_JSON = (
 )
 SMOKE_ENV = "BROTATO_SMOKE_TEST"
 SMOKE_OUT_ENV = "BROTATO_SMOKE_TEST_OUT"
+SMOKE_MOD_ENV = "BROTATO_SMOKE_TEST_MOD"
 PLAYTEST_ENV = "BROTATO_PLAYTEST"
 PLAYTEST_OUT_ENV = "BROTATO_PLAYTEST_OUT"
 PLAYTEST_SECONDS_ENV = "BROTATO_PLAYTEST_SECONDS"
+PLAYTEST_MOD_ENV = "BROTATO_PLAYTEST_MOD"
+PLAYTEST_CHARACTER_ENV = "BROTATO_PLAYTEST_CHARACTER"
+PLAYTEST_ITEMS_ENV = "BROTATO_PLAYTEST_ITEMS"
+PLAYTEST_WEAPONS_ENV = "BROTATO_PLAYTEST_WEAPONS"
 PLAYTEST_DEFAULT_SECONDS = 12
+PLAYTEST_RECIPE_NAME = ".brotato-playtest.json"
 IGNORED_LOG_FRAGMENTS = (
     'Condition "_first != nullptr" is true.',
     "ObjectDB instances leaked at exit",
@@ -178,6 +193,115 @@ def write_test_profiles(test_user, platform_name):
     return created
 
 
+def find_mods_dir(workspace, project):
+    for candidate in (workspace / "mods-unpacked", project / "mods-unpacked"):
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def read_mod_index(mods_dir):
+    mods = {}
+    if mods_dir is None:
+        return mods
+    try:
+        entries = sorted(mods_dir.iterdir(), key=lambda path: path.name)
+    except OSError:
+        return mods
+    for entry in entries:
+        if entry.name.startswith(".") or not entry.is_dir():
+            continue
+        manifest = entry / "manifest.json"
+        if not manifest.is_file():
+            continue
+        dependencies = []
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8-sig"))
+            deps = data.get("dependencies", []) if isinstance(data, dict) else []
+            dependencies = [dep for dep in deps if isinstance(dep, str)] if isinstance(deps, list) else []
+        except (OSError, ValueError):
+            pass
+        mods[entry.name] = {"dir": entry, "dependencies": dependencies}
+    return mods
+
+
+def dependency_closure(mods, target):
+    if target not in mods:
+        return set(), ["unknown mod: %s" % target]
+    active = set()
+    missing = set()
+    stack = [target]
+    while stack:
+        current = stack.pop()
+        if current in active:
+            continue
+        if current not in mods:
+            missing.add(current)
+            continue
+        active.add(current)
+        for dependency in mods[current]["dependencies"]:
+            if dependency not in mods:
+                missing.add(dependency)
+            elif dependency not in active:
+                stack.append(dependency)
+    return active, sorted(missing)
+
+
+def write_mod_profile(test_user, platform_name, mods, active):
+    if not mods:
+        return None
+    if platform_name == "macos":
+        base = test_user / "Library" / "Application Support" / "Brotato"
+    else:
+        base = test_user / "Brotato"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        entries = {}
+        for mod_id in sorted(mods):
+            entry = {"is_active": mod_id in active}
+            if mod_id in active:
+                entry["current_config"] = "default"
+            entries[mod_id] = entry
+        data = {
+            "current_profile": "default",
+            "profiles": {"default": {"mod_list": entries}},
+        }
+        path = base / "mod_user_profiles.json"
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+        return path
+    except OSError:
+        return None
+
+
+def load_playtest_recipe(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        return None, "cannot read %s: %s" % (path, exc)
+    if not isinstance(data, dict):
+        return None, "%s must contain a JSON object" % path
+    character = data.get("character")
+    if not isinstance(character, str) or not character.strip():
+        return None, "%s needs a non-empty string \"character\"" % path
+    items = data.get("items", [])
+    weapons = data.get("weapons", [])
+    if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+        return None, "%s \"items\" must be an array of strings" % path
+    if not isinstance(weapons, list) or not all(isinstance(item, str) for item in weapons):
+        return None, "%s \"weapons\" must be an array of strings" % path
+    seconds = data.get("seconds", PLAYTEST_DEFAULT_SECONDS)
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds < 1:
+        return None, "%s \"seconds\" must be an integer >= 1" % path
+    return {
+        "character": character.strip(),
+        "items": [item.strip() for item in items if item.strip()],
+        "weapons": [item.strip() for item in weapons if item.strip()],
+        "seconds": seconds,
+    }, None
+
+
 def resolve_workspace_path(workspace, value, default_rel):
     path = Path(value).expanduser() if value else workspace / default_rel
     if not path.is_absolute():
@@ -228,16 +352,18 @@ def main(argv=None):
     parser.add_argument("--project", default="", help="recovered project folder (default: <workspace>/.game)")
     parser.add_argument("--godot", default="", help="GodotSteam editor executable")
     parser.add_argument("--no-window", action="store_true", help="pass --no-window (headless-style run)")
+    parser.add_argument("--mod", default="", help="target mod id; isolate it plus required dependencies and use its playtest recipe")
+    parser.add_argument("--all-mods", action="store_true", help="with --mod, enable every mod instead of only the target and its required dependencies")
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument("--smoke", action="store_true", help="enable BROTATO_SMOKE_TEST and expect a content result file")
     mode_group.add_argument("--playtest", action="store_true", help="enable BROTATO_PLAYTEST and expect a gameplay result plus clean logs")
     parser.add_argument("--smoke-out", default="", help="smoke result JSON path (default: <workspace>/.tools/test-results/smoke_test.json)")
-    parser.add_argument("--playtest-seconds", type=int, default=PLAYTEST_DEFAULT_SECONDS, help="gameplay run duration in seconds (default: 12)")
+    parser.add_argument("--playtest-seconds", type=int, default=None, help="gameplay run duration in seconds (default: recipe seconds, else 12)")
     parser.add_argument("--playtest-out", default="", help="playtest result JSON path (default: <workspace>/.tools/test-results/playtest.json)")
     parser.add_argument("--timeout", type=int, default=0, help="kill after N seconds (smoke mode defaults to 60; playtest mode to seconds + 30)")
     args = parser.parse_args(argv)
 
-    if args.playtest and args.playtest_seconds < 1:
+    if args.playtest_seconds is not None and args.playtest_seconds < 1:
         print("ERROR: --playtest-seconds must be at least 1")
         return 2
 
@@ -282,6 +408,65 @@ def main(argv=None):
     else:
         env["HOME"] = str(test_user)
 
+    mods_dir = find_mods_dir(workspace, project)
+    mod_index = read_mod_index(mods_dir)
+    target = args.mod.strip()
+    active_mods = set(mod_index)
+    if target:
+        closure, missing = dependency_closure(mod_index, target)
+        if target not in mod_index:
+            print("ERROR: unknown mod for --mod: %s" % target)
+            return 2
+        if missing:
+            print("ERROR: --mod %s has missing required dependencies: %s" % (target, ", ".join(missing)))
+            return 1
+        active_mods = set(mod_index) if args.all_mods else closure
+        env[SMOKE_MOD_ENV] = target
+        env[PLAYTEST_MOD_ENV] = target
+
+    profile_path = None
+    if mod_index:
+        profile_path = write_mod_profile(test_user, platform_name, mod_index, active_mods)
+        if profile_path is None:
+            print("ERROR: could not write the isolated ModLoader user profile under %s" % test_user)
+            return 2
+
+    playtest_seconds = PLAYTEST_DEFAULT_SECONDS
+    recipe = None
+    recipe_path = None
+    if args.playtest:
+        if target:
+            recipe_path = mod_index[target]["dir"] / PLAYTEST_RECIPE_NAME
+            if recipe_path.is_file():
+                recipe, error = load_playtest_recipe(recipe_path)
+                if error:
+                    print("ERROR: invalid playtest recipe: %s" % error)
+                    return 1
+            else:
+                print("warn: no playtest recipe at %s; using helper defaults/env" % recipe_path)
+        if args.playtest_seconds is not None:
+            playtest_seconds = args.playtest_seconds
+        else:
+            env_seconds = env.get(PLAYTEST_SECONDS_ENV, "")
+            if env_seconds:
+                try:
+                    playtest_seconds = int(env_seconds)
+                except ValueError:
+                    print("ERROR: BROTATO_PLAYTEST_SECONDS must be an integer")
+                    return 2
+                if playtest_seconds < 1:
+                    print("ERROR: BROTATO_PLAYTEST_SECONDS must be at least 1")
+                    return 2
+            elif recipe is not None:
+                playtest_seconds = recipe["seconds"]
+        if recipe is not None:
+            if PLAYTEST_CHARACTER_ENV not in env:
+                env[PLAYTEST_CHARACTER_ENV] = recipe["character"]
+            if PLAYTEST_ITEMS_ENV not in env:
+                env[PLAYTEST_ITEMS_ENV] = ",".join(recipe["items"])
+            if PLAYTEST_WEAPONS_ENV not in env:
+                env[PLAYTEST_WEAPONS_ENV] = ",".join(recipe["weapons"])
+
     result_path = None
     if args.smoke:
         result_path = resolve_workspace_path(workspace, args.smoke_out, Path(".tools") / "test-results" / "smoke_test.json")
@@ -307,9 +492,9 @@ def main(argv=None):
                 return 2
         env[PLAYTEST_ENV] = "1"
         env[PLAYTEST_OUT_ENV] = str(result_path)
-        env[PLAYTEST_SECONDS_ENV] = str(args.playtest_seconds)
+        env[PLAYTEST_SECONDS_ENV] = str(playtest_seconds)
         if args.timeout == 0:
-            args.timeout = args.playtest_seconds + 30
+            args.timeout = playtest_seconds + 30
 
     command = [str(godot), "--path", str(project)]
     if args.no_window:
@@ -319,6 +504,19 @@ def main(argv=None):
     print("godot: %s" % godot)
     print("isolated user dir: %s" % test_user)
     print("profiles: %s" % ", ".join(profiles))
+    if mod_index:
+        if target:
+            mode = "all" if args.all_mods else "isolated"
+            print("mods: %s target=%s active=%d" % (mode, target, len(active_mods)))
+        else:
+            print("mods: all active=%d" % len(active_mods))
+        print("active mods: %s" % ", ".join(sorted(active_mods)))
+        print("mod profile: %s" % profile_path)
+    else:
+        print("mods: none (no mods-unpacked/ manifest found)")
+    if recipe is not None:
+        print("playtest recipe: %s" % recipe_path)
+        print("playtest seconds: %d" % playtest_seconds)
     if args.smoke:
         print("smoke result: %s" % result_path)
     elif args.playtest:

@@ -1,6 +1,6 @@
 ---
 name: brotato-modding-guide
-description: Orient users in the Brotato modding skill suite — which skill to use for what, where they are now, and the next steps from idea to tested/published mod. Use when the user asks where to start, what they can do, which skill to use, for a roadmap or overview, or for general Brotato modding guidance before a concrete task.
+description: Orient users in the Brotato modding skill suite — which skill to use for what, where they are now, and the next steps from idea to tested/published mod. Use when the user asks where to start, what they can do, which skill to use, how to work on several mods in one workspace, for a roadmap or overview, or for general Brotato modding guidance before a concrete task.
 ---
 
 # Brotato Modding Guide
@@ -23,7 +23,7 @@ Then state where they seem to be and give 1–3 next steps. Don't ask them to re
 
 | Skill | Use it when | It produces / does |
 |---|---|---|
-| `brotato-workspace` | Starting a workspace, choosing a folder structure, adding a dependency mod (ContentLoader etc.) | Opt-in layout: `.game/`, `mods-unpacked/`, `.deps/`, `.tools/`, `.import/`, `dist/`, marker `.brotato.json`; links; git-cloned dependency mods |
+| `brotato-workspace` | Starting a workspace, choosing a folder structure, adding a dependency mod, creating/listing multiple mods, working on several mods in one repository | Opt-in layout: `.game/`, `mods-unpacked/` (multiple own mods), per-mod playtest recipes/changelogs, `.deps/`, `.tools/`, `.import/`, `dist/`, marker `.brotato.json`; `mods list|new`; links; git-cloned dependency mods |
 | `brotato-mod-setup` | New to modding, Godot/Steam errors, missing tools, need the recovered game project | Self-contained bootstrap (Steam library discovery, pinned/verified GodotSteam + GDRE, `.tools/`, `steam_data.json`, `steam_appid.txt`), recovery into `.game/`, editor verification |
 | `brotato-mod-skeleton` | Creating a mod or fixing `manifest.json` / `mod_main.gd` / folder naming | Valid mod shell, dependencies, translations scaffolding, zip layout, manifest validation |
 | `brotato-porting` | Porting an existing mod to a newer game build, replacing ContentLoader with NewContentLoader, or fixing a mod that broke after an update | Migration inventory, bundled-dependency cleanup, content-registration migration, API delta fixes, content/runtime verification |
@@ -32,7 +32,7 @@ Then state where they seem to be and give 1–3 next steps. Don't ask them to re
 | `brotato-effects` | Choosing/writing item/weapon/character effects and tooltips | Existing effect keys or custom `Effect` subclasses; effect `.tres` |
 | `brotato-ui-modding` | Tooltips, menus, HUD widgets, new tabs; text/BBCode/translations | UI injection recipes and text guidance |
 | `brotato-mod-settings` | Options, a settings tab, persisted config | `config_schema` + `ModLoaderConfig`, ModOptions registration |
-| `brotato-test-and-publish` | Validation, building, isolated test launches, content smoke and gameplay playtests, CSV import, packaged loop, publishing | `validate_mod`, `build_mod`, `launch_test --smoke/--playtest`, `import_assets`, log reading, checklist, Workshop upload |
+| `brotato-test-and-publish` | Validation/building for one or every own mod, isolated target or all-mods test launches, content smoke and gameplay playtests, per-mod recipes, CSV import, packaged loop, publishing | `validate_mod`, `build_mod` (both with `--all`), `launch_test --smoke/--playtest` plus `--mod`/`--all-mods`, per-mod `.brotato-playtest.json`, `import_assets`, log reading, checklist, Workshop upload |
 | `brotato-modding-guide` | Orientation, "which skill?", "what next?" | Routes to the skill above |
 
 If one of these skills is not installed, install it with:
@@ -58,9 +58,9 @@ Encourage these established mods instead of re-implementing their job:
 
 1. **Workspace layout** — `brotato-workspace`: propose the standard layout and create it **only if the user agrees**; record the choice in `.brotato.json`.
 2. **Toolchain and recovered game** — `brotato-mod-setup`: run the bootstrap helper (Steam library search, verified pinned GodotSteam + GDRE into `.tools/`, `steam_data.json` + `steam_appid.txt` into `.game/`), recover `Brotato.pck` into `.game/`, verify F5.
-3. **Mod shell** — `brotato-mod-skeleton`: pick `<namespace>-<name>` (check both parts against `^[A-Za-z0-9_]{3,}$` *before* asking), create `manifest.json`, `mod_main.gd`, `extensions/`.
+3. **Mod shell** — `brotato-mod-skeleton`: pick `<namespace>-<name>` (check both parts against `^[A-Za-z0-9_]{3,}$` *before* asking), create `manifest.json`, `mod_main.gd`, `extensions/`. In an existing workspace, `brotato-workspace`'s `mods new` also creates a minimal shell, per-mod playtest recipe, and changelog.
 4. **The actual feature** — one or more of content authoring, effects, script extension, UI, settings. Content registration is set-based (`ItemSetData` + `UpdateData`) and deferred from `_ready()`, never direct `ItemService` appends from `_init()`.
-5. **Test, then package** — `brotato-test-and-publish`: `validate_manifest` + `validate_mod`, `build_mod`, isolated `launch_test` (content `--smoke`; gameplay `--playtest` when custom runtime code is involved), `import_assets` for CSV translation scans, packaged loop (zip in a subscribed Workshop folder) before publishing.
+5. **Test, then package** — `brotato-test-and-publish`: `validate_manifest` + `validate_mod`, `build_mod`, isolated `launch_test` (content `--smoke`; gameplay `--playtest` when custom runtime code is involved; `--mod` for one mod, `--all-mods` for integration), `import_assets` for CSV translation scans, packaged loop (zip in a subscribed Workshop folder) before publishing.
 
 **Porting an existing mod instead?** Start with `brotato-porting`: inventory the source mod, unbundle its dependencies, migrate its content registration and runtime APIs, then hand off to `brotato-test-and-publish` for content smoke, gameplay playtest, and packaging. `brotato-porting` covers old ContentLoader packs and packaged copies of modified dependencies.
 
@@ -72,10 +72,12 @@ Dependencies (e.g. ContentLoader) are handled by `brotato-workspace` (`deps add`
 |---|---|
 | "Where do I start?", "What can I do?", "Give me an overview" | This guide → then the next 1–3 steps below |
 | "Do I need a folder structure?", "Where should files go?" | `brotato-workspace` |
+| "I want multiple mods in one repo", "create another mod", "work on mods independently", "list mods" | `brotato-workspace` (`mods list/new`, branches/tags/changelogs, per-mod recipes) |
 | "Install Godot / download tools / Steam library on D: / the game won't open / Steam errors / which Godot version?" | `brotato-mod-setup` |
 | "Create a new mod", "write a manifest", "mod doesn't load" | `brotato-mod-skeleton` (then `brotato-test-and-publish` for load errors) |
 | "Port my old mod to 1.2.0.6", "it broke after a game update", "replace ContentLoader with NewContentLoader" | `brotato-porting` |
 | "It crashes or logs errors only once a run starts", "summon/clone/projectile errors" | `brotato-test-and-publish` (gameplay `--playtest`) |
+| "Test only this mod", "test all my mods together", "playtest recipe" | `brotato-test-and-publish` (`--mod`, `--all-mods`, `.brotato-playtest.json`) |
 | "Change how X behaves", "patch a function", "hook into…" | `brotato-script-extension` |
 | "Add a weapon / item / character", "my content doesn't appear" | `brotato-content-authoring` (set-based registration; prefers ContentLoader/NewContentLoader) + `brotato-effects` for the effects |
 | "My character still looks like a potato" / character preview art | `brotato-content-authoring` (its character-visuals reference; player + character-panel extensions) |
@@ -103,6 +105,11 @@ Dependencies (e.g. ContentLoader) are handled by `brotato-workspace` (`deps add`
 **Add a settings tab**
 1. `brotato-mod-skeleton`; 2. fetch ModOptions (`dami-ModOptions`) with `brotato-workspace` `deps add` and declare it; 3. `brotato-mod-settings` for the schema and ModOptions registration; 4. `brotato-ui-modding` if the page needs custom UI; 5. `brotato-test-and-publish`.
 
+**Add another mod / work on multiple mods**
+1. `brotato-workspace` — `mods list` to see existing own mods; `mods new <Namespace> <Name>` for a minimal shell plus per-mod recipe/changelog; then `brotato-mod-skeleton` for manifest/layout details.
+2. Keep changes path-scoped: daily work on `main`, longer work on `mod/<ModId>/<topic>`, merge back; release tags use `<ModId>@<version>` matching the manifest version.
+3. `brotato-test-and-publish` — `launch_test --mod <ModId>` for the target plus required dependencies or `--all-mods` for integration; per-mod recipes live in each mod's `.brotato-playtest.json`.
+
 **Port an existing mod**
 1. If there is no workspace/project yet, `brotato-workspace` → `brotato-mod-setup`.
 2. `brotato-porting` for the source/target inventory, dependency unbundling, content-registration migration, and runtime API fixes.
@@ -122,7 +129,8 @@ Dependencies (e.g. ContentLoader) are handled by `brotato-workspace` (`deps add`
 - Weapon `cooldown` is in ticks at 60/sec; `tier` is 0-indexed.
 - A mod zip's root holds `mods-unpacked/<namespace>-<name>/` plus `.import/` for its own assets; dependencies are not bundled.
 - Workspace layout is opt-in and recorded in `.brotato.json`; own mods are under `mods-unpacked/`, dependencies under `.deps/` linked in, editor link `.game/mods-unpacked`.
-- Always start a **fresh run** after changing the mod set. Test launches should use the isolated profile (`launch_test`); when launching manually use `DebugService → Disable Saving`.
+- Multiple mods share one workspace/repo: central `main`, longer work on `mod/<ModId>/<topic>`, release tags `<ModId>@<version>` matching the manifest version, per-mod changelogs at `docs/mods/<ModId>/CHANGELOG.md`, and per-mod recipes at `mods-unpacked/<ModId>/.brotato-playtest.json` (excluded from zips).
+- Always start a **fresh run** after changing the mod set. Test launches should use the isolated profile (`launch_test`); when launching manually use `DebugService → Disable Saving`. Use `--mod <ModId>` for the target plus its required closure, or `--all-mods` to load every workspace mod.
 - The content smoke (`launch_test --smoke`) checks registration/unlock state only. The gameplay playtest (`launch_test --playtest`) starts a real run and scans logs for runtime errors; use it for summons, clones, projectiles, animation tracks, and item triggers.
 - Never distribute the decompiled game or dependency mods.
 

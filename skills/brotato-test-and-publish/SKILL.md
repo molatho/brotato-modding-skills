@@ -1,6 +1,6 @@
 ---
 name: brotato-test-and-publish
-description: Test, package, and publish a Brotato mod — validate the manifest and mod references, build and verify the zip, run the recovered project in an isolated profile with a content smoke check and a gameplay playtest, import CSVs, test the packaged Workshop loop, read modloader.log/godot.log, and upload. Use when packaging a mod, debugging why it does not load, verifying content or extension targets, reproducing a crash that only happens in a live run, or publishing to Steam Workshop.
+description: Test, package, and publish one or more Brotato mods — validate manifests and mod references, build and verify zips for one mod or every own mod, run the recovered project in an isolated profile with content smoke and gameplay playtest modes, select one mod (isolated target plus its required dependencies) or all mods at once, load per-mod playtest recipes, import CSVs, test the packaged Workshop loop, read modloader.log/godot.log, and upload. Use when packaging a mod, debugging why it does not load, testing several mods in one workspace, verifying content or extension targets, reproducing a crash that only happens in a live run, or publishing to Steam Workshop.
 ---
 
 # Brotato Test & Publish
@@ -23,6 +23,7 @@ the manual validation, zip, launch, import, content-smoke, and gameplay-playtest
 - A release needs a go/no-go check.
 - You need a runtime proof that content was found/unlocked, or CSVs need importing.
 - A run crashes or logs errors only when summons, clones, projectiles, animations, or item triggers execute.
+- The workspace has several mods and you need to test one mod in isolation or all of them together.
 
 ## Workflow
 
@@ -45,12 +46,19 @@ rules:
 python  scripts/validate_mod.py <mod-folder> --project <recovered project>
 powershell -ExecutionPolicy Bypass -File scripts/validate_mod.ps1 <mod-folder> -Project <project>
 bash scripts/validate_mod.sh <mod-folder> --project <recovered project>
+
+# every own mod in the workspace
+python  scripts/validate_mod.py --all <workspace> --project <recovered project>
+powershell -ExecutionPolicy Bypass -File scripts/validate_mod.ps1 -All <workspace> -Project <project>
+bash scripts/validate_mod.sh --all <workspace> --project <recovered project>
 ```
 
 `--project`/`-Project` is optional; the script looks for a sibling `.game` or a parent
-`project.godot`. Finish the static list in `references/checklist.md`. A static pass cannot prove
-that extension scripts parse or load against the current game build — the editor and the
-smoke/playtest runs cover that.
+`project.godot`. To validate every own mod in a workspace (real folders under `mods-unpacked/`,
+dependency links skipped), add `--all <workspace>` (`-All` in PowerShell) to `validate_mod`; each
+mod is checked independently and any failure makes the command exit 1. Finish the static list in
+`references/checklist.md`. A static pass cannot prove that extension scripts parse or load against
+the current game build — the editor and the smoke/playtest runs cover that.
 
 ### 2. Build the zip
 
@@ -60,15 +68,24 @@ Use the builder instead of zipping by hand:
 python  scripts/build_mod.py <mod-folder> --project <recovered project>
 powershell -ExecutionPolicy Bypass -File scripts/build_mod.ps1 <mod-folder> -Project <project>
 bash scripts/build_mod.sh <mod-folder> --project <recovered project>
+
+# every own mod in the workspace
+python  scripts/build_mod.py --all <workspace> --project <recovered project>
+powershell -ExecutionPolicy Bypass -File scripts/build_mod.ps1 -All <workspace> -Project <project>
+bash scripts/build_mod.sh --all <workspace> --project <recovered project>
 ```
 
 It writes `<dist>/<namespace>-<name>.zip` (default `dist/` next to the `mods-unpacked` root, or
 pass `--out <folder>` / `-Out <folder>`), copies every mod file under
-`mods-unpacked/<namespace>-<name>/`, adds only the compiled `.import/` cache files referenced by
+`mods-unpacked/<namespace>-<name>/` except workspace metadata files named `.brotato-*` (such as
+the per-mod playtest recipe), adds only the compiled `.import/` cache files referenced by
 the mod's `.import` sidecars (from the project cache or the workspace `.import` staging folder),
 then re-opens the zip and verifies the layout and import entries. It does not include dependency
-mods or vanilla files. With the workspace layout, `stage-imports` can be used first if you want
-the validated cache assembled in `<workspace>/.import/`; the builder accepts either location.
+mods, vanilla files, or `.brotato-*` workspace metadata. With the workspace layout,
+`stage-imports` can be used first if you want the validated cache assembled in
+`<workspace>/.import/`; the builder accepts either location. Add `--all <workspace>` (`-All` in
+PowerShell) to build every own mod under `mods-unpacked/` into the output folder; all zips are
+built and verified independently.
 
 ### 3. Editor-loop automation
 
@@ -94,6 +111,20 @@ the user-data root at `<workspace>/.tools/test-user`, pre-creates profiles with
 are under `<workspace>/.tools/test-user/Brotato/logs/` (macOS:
 `<workspace>/.tools/test-user/Library/Application Support/Brotato/logs/`).
 
+**Multi-mod selection.** `launch_test` writes an isolated ModLoader user profile from the mods in
+`mods-unpacked/`:
+
+- `--mod <ModId>` (PowerShell `-Mod`, Bash `--mod`): enable only that mod plus its **required**
+  dependency closure; optional dependencies stay off. Its
+  `mods-unpacked/<ModId>/.brotato-playtest.json` recipe is used for playtest defaults, and
+  `BROTATO_SMOKE_TEST_MOD` / `BROTATO_PLAYTEST_MOD` make other helper examples no-ops.
+- `--all-mods` (PowerShell `-AllMods`, Bash `--all-mods`): enable every mod under
+  `mods-unpacked/`. Combine with `--mod <ModId>` to keep that mod's recipe/scenario while loading
+  all mods for integration. Without `--mod`, all mods load and no per-mod recipe is selected.
+
+Without any selector, all mods are active (the previous behavior). A target mod with a missing
+required dependency is an error. Use `brotato-workspace`'s `mods list` to find ids.
+
 Do **not** use `--editor --quit` for the first translation import; Godot 3.6 aborts the scan and no
 `.translation` files are written. `import_assets` opens the editor and polls each CSV's
 `.csv.import` sidecar until its `dest_files` exist, then closes it (or use `--keep-open`). See
@@ -103,12 +134,13 @@ Do **not** use `--editor --quit` for the first translation import; Godot 3.6 abo
 guarded child snippet from `references/test-automation.md` (only active when
 `BROTATO_SMOKE_TEST=1`). It waits for deferred content registration, checks configured item,
 weapon, character and content-set IDs against the live services and unlock arrays, writes
-`.tools/test-results/smoke_test.json`, and quits. Run it with:
+`.tools/test-results/smoke_test.json`, and quits. For a multi-mod workspace, add `--mod <ModId>`
+so the target and its required dependencies are the active set. Run it with:
 
 ```bash
-python  scripts/launch_test.py <workspace> --smoke --no-window
-powershell -ExecutionPolicy Bypass -File scripts/launch_test.ps1 <workspace> -Smoke -NoWindow
-bash    scripts/launch_test.sh <workspace> --smoke --no-window
+python  scripts/launch_test.py <workspace> --mod <ModId> --smoke --no-window
+powershell -ExecutionPolicy Bypass -File scripts/launch_test.ps1 <workspace> -Mod <ModId> -Smoke -NoWindow
+bash    scripts/launch_test.sh <workspace> --mod <ModId> --smoke --no-window
 ```
 
 Exit 0 requires `"ok": true`; a missing result, timeout, or any failed check exits 1. This proves
@@ -116,20 +148,24 @@ registration/unlock state only; it does not start a run.
 
 **Gameplay playtest.** Copy `references/examples/playtest.gd` next to `mod_main.gd` and add the
 `BROTATO_PLAYTEST` hook from `references/test-automation.md`. It loads a character and optional
-items/weapons, starts a real run, plays for `--playtest-seconds` (default 12), writes
+items/weapons, starts a real run, plays for the recipe/CLI duration, writes
 `.tools/test-results/playtest.json`, and quits. The launcher scans the run's `godot.log` and
 `modloader.log` for runtime errors and ignores known shutdown-only engine noise. Run it with:
 
 ```bash
-python  scripts/launch_test.py <workspace> --playtest --no-window
-powershell -ExecutionPolicy Bypass -File scripts/launch_test.ps1 <workspace> -Playtest -NoWindow
-bash    scripts/launch_test.sh <workspace> --playtest --no-window
+python  scripts/launch_test.py <workspace> --mod <ModId> --playtest --no-window
+powershell -ExecutionPolicy Bypass -File scripts/launch_test.ps1 <workspace> -Mod <ModId> -Playtest -NoWindow
+bash    scripts/launch_test.sh <workspace> --mod <ModId> --playtest --no-window
 ```
 
-Configure the stress scenario in the hook or with `BROTATO_PLAYTEST_CHARACTER`,
-`BROTATO_PLAYTEST_ITEMS`, `BROTATO_PLAYTEST_WEAPONS`, and `BROTATO_PLAYTEST_SECONDS`. Exit 0
-requires `"ok": true`, a completed run, and no unignored error lines. A passing content smoke is
-not runtime proof.
+With `--mod`, the scenario comes from
+`mods-unpacked/<ModId>/.brotato-playtest.json` (`character`, optional `items`/`weapons`, optional
+`seconds`); explicit environment variables override recipe character/items/weapons, and for
+seconds the order is `--playtest-seconds` > inherited environment > recipe > 12. Without a recipe,
+the helper's own defaults/env apply
+(with a warning). Add `--all-mods` to keep the target scenario while loading every workspace mod.
+Exit 0 requires `"ok": true`, a completed run, and no unignored error lines. A passing content
+smoke is not runtime proof.
 
 ### 4. Test in the packaged loop
 
@@ -164,7 +200,8 @@ No `FATAL`/`ERROR` from `ModLoader:*`; check `godot.log` for script-parse errors
 
 - Always start a **fresh run** after changing the mod set.
 - Use the isolated launcher above (`--smoke` for content registration, `--playtest` for a live
-  run); if you launch manually, enable `DebugService → Disable Saving` first.
+  run); use `--mod` for a target mod and its required closure, or `--all-mods` for integration. If
+  you launch manually, enable `DebugService → Disable Saving` first.
 - A passing content smoke does not prove a run works. Run the playtest with the custom
   character/items/weapons that trigger the changed runtime code, and inspect both logs.
 - Content is reachable via DebugService (`Add All Items` / `Add All Weapons`, `Debug Items` /
@@ -196,6 +233,10 @@ Use `references/troubleshooting.md` (failure mode → log line → fix). Quick h
 | packaged run writes real saves | editor loop only; test `--smoke` / `--playtest` in the isolated profile first |
 | content smoke passes but a live run logs errors | run a `--playtest` that includes the custom character/items/weapons; fix the runtime path and rerun both modes |
 | playtest has no result | add the `BROTATO_PLAYTEST` hook, or fix the configured character/item/weapon ids |
+| `--mod` rejected as unknown | the id is the folder name; list workspace mods with `brotato-workspace`'s `mods list` |
+| isolated run fails on missing dependencies | run `deps sync` / ensure the target's required deps are present, or use `deps add`; optional deps are not loaded |
+| playtest ignores the per-mod recipe | the recipe is used only with `--mod` and `--playtest`; explicit environment variables override character/items/weapons and `--playtest-seconds` overrides seconds |
+| all-mods run does not execute a helper | target mod helpers require `--mod <ModId>`; the examples check `BROTATO_*_TEST_MOD` and skip when another mod is targeted |
 | playtest log scan reports only `Condition "_first != nullptr"` / `MemoryPool` lines | these are engine shutdown noise; the launcher ignores them, so look for the remaining error lines |
 | Steam build ignores `mods_unpacked` or local mods | its Steam Workshop path is enabled; test zips in a subscribed Workshop folder |
 | crash continuing a run | fresh run after changing mods |
@@ -207,7 +248,9 @@ Use `references/troubleshooting.md` (failure mode → log line → fix). Quick h
   `Library/Application Support`).
 - Real-profile logs: `%APPDATA%\Brotato\logs\modloader.log`, `%APPDATA%\Brotato\logs\godot.log`.
 - Launcher modes: `--smoke` (content registration) and `--playtest` (live run with log scan);
-  `--playtest-seconds` changes the run duration. Details are in `references/test-automation.md`.
+  `--playtest-seconds` changes the run duration. `--mod <ModId>` isolates the target plus its
+  required dependency closure and reads its `.brotato-playtest.json`; `--all-mods` loads every
+  workspace mod. Details are in `references/test-automation.md`.
 - Godot flags: `--no-window` (with an isolated profile), `--mods-path=<dir>`, `--configs-path=<dir>`,
   `--disable-mods`, `-v`/`-vv`/`-vvv`, `--log-ignore=<a,b>`.
 
@@ -223,5 +266,5 @@ Use `references/troubleshooting.md` (failure mode → log line → fix). Quick h
 - `scripts/validate_manifest.{py,ps1,sh}` — manifest validators.
 - `scripts/validate_mod.{py,ps1,sh}` — res://, extension target, asset/CSV sidecar, import-cache checks.
 - `scripts/build_mod.{py,ps1,sh}` — zip builder with layout/import verification.
-- `scripts/launch_test.{py,ps1,sh}` — isolated test launcher.
+- `scripts/launch_test.{py,ps1,sh}` — isolated test launcher with target/all-mods selection and recipe loading.
 - `scripts/import_assets.{py,ps1,sh}` — editor scan / translation importer.

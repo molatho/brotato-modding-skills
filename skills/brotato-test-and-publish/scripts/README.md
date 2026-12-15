@@ -2,8 +2,8 @@
 
 The files in this directory are conveniences. If you or the user do not want to execute code from
 this repository, use these steps instead. They cover every helper in this directory:
-`validate_manifest`, `validate_mod`, `build_mod`, `launch_test` (including its content-smoke and
-gameplay-playtest modes), and `import_assets`.
+`validate_manifest`, `validate_mod`, `build_mod`, `launch_test` (including its content-smoke,
+gameplay-playtest, multi-mod selection, and per-mod recipe behavior), and `import_assets`.
 
 Run commands from the workspace root; use the platform-appropriate form. `--project` in the
 Python/Bash examples means the recovered Godot project folder (usually `.game/`), and
@@ -58,13 +58,19 @@ Literal `res://` checks cover extension targets (`extends "res://..."`, extensio
 cannot prove that a script parses or loads against the current game build. Use the editor and the
 runtime check below for that.
 
+To validate every own mod in a workspace, repeat these steps for each real directory directly under
+`mods-unpacked/` that has a `manifest.json`; skip dependency symlinks/junctions and dot directories.
+Continue after a failure and treat any nonzero child result as failure. The scripts do this with
+`--all [workspace]` (`-All` in PowerShell).
+
 ## `build_mod`
 
 1. Read `namespace` and `name` from `manifest.json`; the mod id is `namespace-name`. Confirm the
    mod folder is named exactly that.
 2. Create a temporary staging folder containing `mods-unpacked/`, and copy the whole mod folder to
    `staging/mods-unpacked/<id>/` (this includes the mod's `.import` sidecars and any
-   `.translation` files).
+   `.translation` files). **Exclude workspace metadata files named `.brotato-*`** — in particular
+   the per-mod `.brotato-playtest.json` recipe. They are not part of the shipped mod.
 3. For each `.import` sidecar in the mod folder, collect the filenames in every
    `res://.import/<name>` reference. For each unique name, find the compiled cache file in
    `<project>/.import/<name>` or `<workspace>/.import/<name>` and copy it to
@@ -76,9 +82,13 @@ runtime check below for that.
    Exclude dependency mods and vanilla files.
 5. Re-open the zip and verify:
    - `mods-unpacked/<id>/manifest.json` and `mods-unpacked/<id>/mod_main.gd` exist;
+   - no `.brotato-*` metadata file was copied into the zip;
    - every compiled cache name collected in step 3 exists as `.import/<name>`;
    - every entry is either under `mods-unpacked/<id>/` or `.import/`.
 6. Leave the verified zip in `dist/<id>.zip` or the chosen output folder.
+7. To build every own mod, repeat steps 1-6 for each real directory directly under
+   `mods-unpacked/` with a `manifest.json`; skip dependency links and dot directories. The scripts
+   support `--all [workspace]` (`-All` in PowerShell).
 
 ## `launch_test`
 
@@ -98,7 +108,36 @@ runtime check below for that.
    ```json
    {"current_profile_id":0,"settings":{"fullscreen":false,"volume":{"ambient":0.1,"master":0.1,"music":0.1,"sound":0.1}}}
    ```
-4. Launch the GodotSteam editor executable from the project working directory with the user-data
+4. For multi-mod selection, write `<isolated>/Brotato/mod_user_profiles.json` (macOS:
+   `<isolated>/Library/Application Support/Brotato/mod_user_profiles.json`). It must contain every
+   mod folder under `mods-unpacked/` and the desired `is_active` flag:
+
+   ```json
+   {
+     "current_profile": "default",
+     "profiles": {
+       "default": {
+         "mod_list": {
+           "MyName-ModA": {"is_active": true, "current_config": "default"},
+           "MyName-ModB": {"is_active": false},
+           "MyName-Dependency": {"is_active": true, "current_config": "default"}
+         }
+       }
+     }
+   }
+   ```
+
+   - Isolated target: active = the target plus its **required** dependency closure (do not include
+     optional dependencies unless you want them for this run).
+   - All mods: active = every directory under `mods-unpacked/`.
+   - Known required dependencies and active/inactive state can be derived from each
+     `manifest.json` `dependencies` array. The launch scripts do this automatically.
+   - The directory list must include every mod folder, including inactive ones; omitting one from
+     the profile makes ModLoader merge it back in as active.
+   - To target one mod's helper, set `BROTATO_SMOKE_TEST_MOD` or `BROTATO_PLAYTEST_MOD` to its id;
+     the helper examples skip when their `mod_id` differs. Without it, every active helper may run.
+
+5. Launch the GodotSteam editor executable from the project working directory with the user-data
    environment variable pointed at `<isolated>`. Restore the environment for your own shell after
    the launch (or launch from a temporary shell).
 
@@ -129,21 +168,30 @@ runtime check below for that.
    # macOS uses HOME="$root/.tools/test-user" instead of XDG_DATA_HOME.
    ```
 
-5. `--no-window` works once the isolated settings have `fullscreen: false`; otherwise the recovered
+6. `--no-window` works once the isolated settings have `fullscreen: false`; otherwise the recovered
    game applies the saved fullscreen setting. The isolated logs are written under
    `<isolated>/Brotato/logs/` (macOS: `<isolated>/Library/Application Support/Brotato/logs/`), not
    `%APPDATA%\Brotato`.
-6. For a content smoke check, either add your own lookup logging or use the example helper
+7. For a content smoke check, either add your own lookup logging or use the example helper
    `references/examples/smoke_test.gd` with the environment variables
-   `BROTATO_SMOKE_TEST=1` and `BROTATO_SMOKE_TEST_OUT=<json file>`. The intended result is a JSON
-   object with `"ok": true`. Inspect the helper before copying it; a manual equivalent is to launch
-   in the isolated profile and use the Debugger/DebugService or temporary lookup prints to confirm
-   your items, weapons, characters, and content set are present and unlocked.
-7. For a gameplay playtest, copy `references/examples/playtest.gd` next to `mod_main.gd` and add the
-   `BROTATO_PLAYTEST` hook from `references/test-automation.md`; set `BROTATO_PLAYTEST=1`,
-   `BROTATO_PLAYTEST_OUT=<json file>`, `BROTATO_PLAYTEST_SECONDS=<seconds>`, and optionally
-   `BROTATO_PLAYTEST_CHARACTER` / `BROTATO_PLAYTEST_ITEMS` / `BROTATO_PLAYTEST_WEAPONS`, then
-   launch as above. The helper starts a real run, waits, writes the result, and quits. Require
+   `BROTATO_SMOKE_TEST=1`, `BROTATO_SMOKE_TEST_OUT=<json file>`, and (for a target in an active
+   multi-mod set) `BROTATO_SMOKE_TEST_MOD=<ModId>`. The intended result is a JSON object with
+   `"ok": true`. Inspect the helper before copying it; a manual equivalent is to launch in the
+   isolated profile and use the Debugger/DebugService or temporary lookup prints to confirm your
+   items, weapons, characters, and content set are present and unlocked.
+8. For a gameplay playtest, copy `references/examples/playtest.gd` next to `mod_main.gd` and add the
+   `BROTATO_PLAYTEST` hook from `references/test-automation.md`. For a targeted mod, read its
+   `mods-unpacked/<ModId>/.brotato-playtest.json` and use non-empty `character`, optional
+   `items`/`weapons` arrays, and optional `seconds` (default 12). Set:
+   - `BROTATO_PLAYTEST=1` and `BROTATO_PLAYTEST_OUT=<json file>`;
+   - `BROTATO_PLAYTEST_SECONDS=<seconds>` from `--playtest-seconds` if given, else an inherited
+     environment value, else the recipe, else 12;
+   - `BROTATO_PLAYTEST_CHARACTER`, `BROTATO_PLAYTEST_ITEMS` (comma-separated ids), and
+     `BROTATO_PLAYTEST_WEAPONS` (comma-separated ids) from the recipe only when the corresponding
+     environment variable is not already set;
+   - `BROTATO_PLAYTEST_MOD=<ModId>` so only the target helper runs.
+
+   Launch as above. The helper starts a real run, waits, writes the result, and quits. Require
    `"ok": true` in the JSON, then inspect the current `godot.log` and `modloader.log` under the
    isolated log directory for lines starting with `SCRIPT ERROR:`, `Parse Error:`, `ERROR:`,
    `FATAL`, and for modloader error-level lines. Ignore shutdown-only

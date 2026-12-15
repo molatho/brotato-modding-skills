@@ -9,6 +9,8 @@
 #   powershell -ExecutionPolicy Bypass -File workspace.ps1 stage-imports [workspace-root]
 #   powershell -ExecutionPolicy Bypass -File workspace.ps1 deps add <git-url> [workspace-root]
 #   powershell -ExecutionPolicy Bypass -File workspace.ps1 deps sync|link|list [workspace-root]
+#   powershell -ExecutionPolicy Bypass -File workspace.ps1 mods list [workspace-root]
+#   powershell -ExecutionPolicy Bypass -File workspace.ps1 mods new <Namespace> <Name> [workspace-root]
 #
 # Commands:
 #   init           create dirs, .brotato.json, .gitignore entries and the editor link
@@ -21,6 +23,8 @@
 #   deps sync      clone missing repos listed in .brotato.json and pull existing ones
 #   deps link      (re)create links for clones already under .deps/
 #   deps list      show listed repositories and linked dependency mods
+#   mods list      show real (non-link) own mods with version, deps and recipe state
+#   mods new       create a minimal own-mod shell (manifest, mod_main, playtest recipe, changelog)
 #
 # Standard layout (paths relative to root; default root = current directory):
 #   .game/ .tools/ .deps/ .import/ mods-unpacked/ dist/ .brotato.json
@@ -45,6 +49,9 @@ $DirDist = 'dist'
 $DirDeps = '.deps'
 $MarkerName = '.brotato.json'
 $GitignoreLines = @('.game/', '.tools/', '.import/', 'dist/', '.deps/')
+$PlaytestRecipe = '.brotato-playtest.json'
+$DefaultModLoaderVersion = '6.3.0'
+$DefaultGameVersion = '1.2.0.6'
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 function Test-IsLink([string]$Path) {
@@ -462,6 +469,155 @@ function Invoke-DepsList([string]$Root) {
     return 0
 }
 
+function Invoke-ModsList([string]$Root) {
+    $modsDir = Join-Path $Root $DirMods
+    if (-not (Test-Path -LiteralPath $modsDir -PathType Container)) {
+        Write-Host "ERROR: mods-unpacked/ is missing: $modsDir"
+        return 2
+    }
+    $present = @{}
+    foreach ($dir in @(Get-ChildItem -LiteralPath $modsDir -Directory -Force -ErrorAction SilentlyContinue)) {
+        $present[$dir.Name] = $true
+    }
+    $own = @(Get-ChildItem -LiteralPath $modsDir -Directory -Force -ErrorAction SilentlyContinue |
+        Where-Object {
+            -not $_.Name.StartsWith('.') -and
+            -not (Test-IsLink $_.FullName) -and
+            (Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json') -PathType Leaf)
+        } |
+        Sort-Object Name)
+    if ($own.Count -eq 0) {
+        Write-Host "no own mods found under $modsDir"
+        return 0
+    }
+    Write-Host "Workspace: $Root"
+    Write-Host "Own mods ($($own.Count)):"
+    foreach ($entry in $own) {
+        $data = $null
+        try {
+            $data = Get-Content -LiteralPath (Join-Path $entry.FullName 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        }
+        catch {
+            Write-Host "  $($entry.Name)  ERROR: $($_.Exception.Message)"
+            continue
+        }
+        if ($null -eq $data) {
+            Write-Host "  $($entry.Name)  ERROR: manifest.json is empty"
+            continue
+        }
+        $version = '?'
+        if ($data.PSObject.Properties['version_number'] -and $data.version_number -is [string]) { $version = $data.version_number }
+        $required = @()
+        if ($data.PSObject.Properties['dependencies'] -and $null -ne $data.dependencies) {
+            $required = @($data.dependencies | Where-Object { $_ -is [string] })
+        }
+        $optional = @()
+        if ($data.PSObject.Properties['optional_dependencies'] -and $null -ne $data.optional_dependencies) {
+            $optional = @($data.optional_dependencies | Where-Object { $_ -is [string] })
+        }
+        $missing = @($required | Where-Object { -not $present.ContainsKey($_) })
+        $depsText = if ($required.Count -gt 0) { $required -join ', ' } else { 'none' }
+        $line = "  $($entry.Name)  $version  deps: $depsText"
+        if ($optional.Count -gt 0) { $line += '  optional: ' + ($optional -join ', ') }
+        $recipe = if (Test-Path -LiteralPath (Join-Path $entry.FullName $PlaytestRecipe) -PathType Leaf) { 'yes' } else { 'no' }
+        $line += "  recipe: $recipe"
+        if ($missing.Count -gt 0) { $line += '  MISSING: ' + ($missing -join ', ') }
+        Write-Host $line
+        $manifestId = "$($data.namespace)-$($data.name)"
+        if ($data.PSObject.Properties['namespace'] -and $data.PSObject.Properties['name'] -and
+            $data.namespace -is [string] -and $data.name -is [string] -and
+            $data.namespace -ne '' -and $data.name -ne '' -and $manifestId -ne $entry.Name) {
+            Write-Host "      warn: manifest id is $manifestId, folder is $($entry.Name)"
+        }
+    }
+    return 0
+}
+
+function Invoke-ModsNew([string]$Root, [string]$Namespace, [string]$Name) {
+    if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
+        Write-Host "ERROR: workspace root does not exist: $Root"
+        return 2
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $Root $MarkerName) -PathType Leaf)) {
+        Write-Host 'ERROR: .brotato.json not found; run init first'
+        return 1
+    }
+    $modsDir = Join-Path $Root $DirMods
+    if (-not (Test-Path -LiteralPath $modsDir -PathType Container)) {
+        Write-Host 'ERROR: mods-unpacked/ is missing; run init first'
+        return 1
+    }
+    if ($Namespace -notmatch '^[A-Za-z0-9_]{3,}$' -or $Name -notmatch '^[A-Za-z0-9_]{3,}$') {
+        Write-Host 'ERROR: namespace and name must match ^[A-Za-z0-9_]{3,}$'
+        return 1
+    }
+    $modId = "$Namespace-$Name"
+    $folder = Join-Path $modsDir $modId
+    if ((Test-Path -LiteralPath $folder) -or (Test-IsLink $folder)) {
+        Write-Host "ERROR: mod folder already exists: $folder"
+        return 1
+    }
+    $docsDir = Join-Path (Join-Path (Join-Path $Root 'docs') 'mods') $modId
+    try {
+        $manifestJson = @(
+            '{',
+            "  `"name`": `"$Name`",",
+            "  `"namespace`": `"$Namespace`",",
+            '  "version_number": "0.1.0",',
+            '  "website_url": "",',
+            '  "description": "TODO: describe this mod.",',
+            '  "dependencies": [],',
+            '  "extra": {',
+            '    "godot": {',
+            '      "authors": [',
+            '        "TODO"',
+            '      ],',
+            "      `"compatible_mod_loader_version`": [`"$DefaultModLoaderVersion`"],",
+            "      `"compatible_game_version`": [`"$DefaultGameVersion`"]",
+            '    }',
+            '  }',
+            '}'
+        ) -join "`n"
+        $modMain = @(
+            'extends Node',
+            '',
+            "const MOD_ID := `"$modId`"",
+            "const LOG_NAME := `"${Name}:Main`"",
+            '',
+            '',
+            'func _init() -> void:',
+            '    # Install script extensions here only; content registration belongs after',
+            '    # autoloads exist (_ready() + call_deferred).',
+            '    ModLoaderLog.info("Loaded " + MOD_ID, LOG_NAME)',
+            ''
+        ) -join "`n"
+        $playtestJson = @(
+            '{',
+            '  "character": "character_well_rounded",',
+            '  "items": [],',
+            '  "weapons": [],',
+            '  "seconds": 12',
+            '}'
+        ) -join "`n"
+
+        New-Item -ItemType Directory -Force -Path $folder | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $folder 'manifest.json'), ($manifestJson + "`n"), $Utf8NoBom)
+        [System.IO.File]::WriteAllText((Join-Path $folder 'mod_main.gd'), $modMain, $Utf8NoBom)
+        [System.IO.File]::WriteAllText((Join-Path $folder $PlaytestRecipe), ($playtestJson + "`n"), $Utf8NoBom)
+        New-Item -ItemType Directory -Force -Path $docsDir | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $docsDir 'CHANGELOG.md'), "# $modId changelog`n`n## Unreleased`n", $Utf8NoBom)
+    }
+    catch {
+        Write-Host "ERROR: could not create mod files: $($_.Exception.Message)"
+        return 2
+    }
+    Write-Host "created mod: $folder"
+    Write-Host "created recipe: $(Join-Path $folder $PlaytestRecipe)"
+    Write-Host "created changelog: $(Join-Path $docsDir 'CHANGELOG.md')"
+    Write-Host 'next: edit manifest.json (authors/description), implement mod_main.gd, then validate/build/test'
+    return 0
+}
+
 function Invoke-Check([string]$Root) {
     $failures = @()
     $dirs = [ordered]@{
@@ -552,8 +708,42 @@ function Invoke-Init([string]$Root, [bool]$Link) {
 }
 
 if ([string]::IsNullOrWhiteSpace($Command)) {
-    Write-Host 'Usage: workspace.ps1 init|link|sync|check|stage-imports|deps ... [workspace-root] [-NoLink]'
+    Write-Host 'Usage: workspace.ps1 init|link|sync|check|stage-imports|deps|mods ... [workspace-root] [-NoLink]'
     exit 2
+}
+
+if ($Command.ToLower() -eq 'mods') {
+    $action = if ($null -ne $Root) { $Root.ToLower() } else { '' }
+    $extra = @()
+    if ($null -ne $Rest) { $extra = @($Rest) }
+    switch ($action) {
+        'list' {
+            $ws = if ($extra.Count -ge 1) { $extra[0] } else { (Get-Location).Path }
+            if (-not (Test-Path -LiteralPath $ws)) { Write-Host "ERROR: workspace root does not exist: $ws"; exit 2 }
+            $ws = (Resolve-Path -LiteralPath $ws).Path
+            exit (Invoke-ModsList -Root $ws)
+        }
+        'new' {
+            if ($extra.Count -lt 2) {
+                Write-Host 'ERROR: mods new needs <Namespace> <Name> [workspace-root]'
+                exit 2
+            }
+            if ($extra.Count -gt 3) {
+                Write-Host 'ERROR: too many arguments for mods new'
+                exit 2
+            }
+            $namespace = $extra[0]
+            $name = $extra[1]
+            $ws = if ($extra.Count -ge 3) { $extra[2] } else { (Get-Location).Path }
+            if (-not (Test-Path -LiteralPath $ws)) { Write-Host "ERROR: workspace root does not exist: $ws"; exit 2 }
+            $ws = (Resolve-Path -LiteralPath $ws).Path
+            exit (Invoke-ModsNew -Root $ws -Namespace $namespace -Name $name)
+        }
+        default {
+            Write-Host 'ERROR: mods needs an action: list | new'
+            exit 2
+        }
+    }
 }
 
 if ($Command.ToLower() -eq 'deps') {

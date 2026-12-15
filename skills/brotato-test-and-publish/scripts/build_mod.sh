@@ -3,6 +3,7 @@
 #
 # Usage:
 #   bash build_mod.sh <mod-folder> [--project <recovered project>] [--out <dist folder>]
+#   bash build_mod.sh --all [workspace-root] [--project <recovered project>] [--out <dist folder>]
 #
 # Zip root: mods-unpacked/<namespace>-<name>/... and .import/<cache files>.
 # The builder re-opens the zip and verifies the layout and referenced import files.
@@ -14,6 +15,7 @@ set -u
 usage() {
     cat <<'EOF'
 Usage: bash build_mod.sh <mod-folder> [--project <recovered project>] [--out <dist folder>]
+       bash build_mod.sh --all [workspace-root] [--project <recovered project>] [--out <dist folder>]
 
 Exit code 0 = built and verified, 1 = validation failure, 2 = usage/IO error.
 EOF
@@ -22,12 +24,14 @@ EOF
 mod_arg=""
 project_arg=""
 out_arg=""
+all_mods=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --project) [ "$#" -ge 2 ] || { echo "ERROR: --project needs a folder"; exit 2; }; project_arg="$2"; shift 2 ;;
         --project=*) project_arg="${1#*=}"; shift ;;
         --out) [ "$#" -ge 2 ] || { echo "ERROR: --out needs a folder"; exit 2; }; out_arg="$2"; shift 2 ;;
         --out=*) out_arg="${1#*=}"; shift ;;
+        --all) all_mods=1; shift ;;
         -h|--help) usage; exit 0 ;;
         -*) echo "ERROR: unknown option: $1"; exit 2 ;;
         *)
@@ -35,6 +39,55 @@ while [ "$#" -gt 0 ]; do
             mod_arg="$1"; shift ;;
     esac
 done
+if [ "$all_mods" -eq 1 ]; then
+    root_arg="${mod_arg:-$PWD}"
+    if [ ! -d "$root_arg" ]; then
+        echo "ERROR: workspace root does not exist: $root_arg"
+        exit 2
+    fi
+    root_path=$(cd "$root_arg" && pwd) || exit 2
+    if [ "$(basename "$root_path")" = "mods-unpacked" ]; then
+        mods_root="$root_path"
+    else
+        mods_root="$root_path/mods-unpacked"
+    fi
+    if [ ! -d "$mods_root" ]; then
+        echo "ERROR: mods-unpacked/ not found under: $root_arg"
+        exit 2
+    fi
+    mods=()
+    for d in "$mods_root"/*; do
+        [ -d "$d" ] || continue
+        [ -L "$d" ] && continue
+        case "$(basename "$d")" in
+            .*) continue ;;
+        esac
+        [ -f "$d/manifest.json" ] || continue
+        mods+=("$d")
+    done
+    if [ "${#mods[@]}" -eq 0 ]; then
+        echo "ERROR: no own mods found under $mods_root"
+        exit 1
+    fi
+    echo "Building all own mods under $mods_root"
+    saw_validation=0
+    saw_usage=0
+    for d in "${mods[@]}"; do
+        child_args=("$d")
+        if [ -n "$project_arg" ]; then child_args+=("--project" "$project_arg"); fi
+        if [ -n "$out_arg" ]; then child_args+=("--out" "$out_arg"); fi
+        bash "$0" "${child_args[@]}"
+        code=$?
+        if [ "$code" -eq 1 ]; then
+            saw_validation=1
+        elif [ "$code" -ne 0 ]; then
+            saw_usage=1
+        fi
+    done
+    if [ "$saw_validation" -eq 1 ]; then exit 1; fi
+    if [ "$saw_usage" -eq 1 ]; then exit 2; fi
+    exit 0
+fi
 if [ -z "$mod_arg" ]; then usage; exit 2; fi
 if [ ! -e "$mod_arg" ]; then echo "ERROR: does not exist: $mod_arg"; exit 2; fi
 if [ -f "$mod_arg" ]; then
@@ -122,6 +175,7 @@ sort -u "$needed_file" -o "$needed_file"
 dest="$tmp/mods-unpacked/$modid"
 mkdir -p "$dest" || exit 2
 cp -a "$moddir/." "$dest/" || exit 2
+find "$dest" -type f -name '.brotato-*' -delete 2>/dev/null || true
 if [ -s "$needed_file" ]; then
     mkdir -p "$tmp/.import" || exit 2
     while IFS= read -r cname; do
@@ -197,7 +251,7 @@ if [ "$errors" -gt 0 ]; then
     exit 1
 fi
 
-mod_file_count=$(find "$moddir" -type f | wc -l | tr -d ' ')
+mod_file_count=$(find "$moddir" -type f ! -name '.brotato-*' | wc -l | tr -d ' ')
 needed_count=$(wc -l < "$needed_file" | tr -d ' ')
 echo "Built: $outzip"
 echo "  mod files: $mod_file_count"

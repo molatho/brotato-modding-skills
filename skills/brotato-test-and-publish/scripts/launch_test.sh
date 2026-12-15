@@ -3,6 +3,7 @@
 #
 # Usage:
 #   bash launch_test.sh [workspace] [--project DIR] [--godot PATH] [--no-window]
+#                       [--mod MOD-ID] [--all-mods]
 #                       [--smoke] [--smoke-out FILE]
 #                       [--playtest] [--playtest-seconds SECONDS] [--playtest-out FILE]
 #                       [--timeout SECONDS]
@@ -11,6 +12,11 @@
 # pointed at <workspace>/.tools/test-user, so user:// (saves, settings, logs,
 # mod configs) is not the real profile. Settings for known users are pre-created
 # with fullscreen=false and volume 0.1 on all channels.
+#
+# Mod selection: --mod MOD-ID enables only that mod and its required dependency
+# closure, loads its .brotato-playtest.json recipe, and sets the helper target
+# variables. --all-mods enables every mod instead (still using the target recipe
+# when --mod is supplied). Without --mod all mods are active.
 #
 # Smoke mode: sets BROTATO_SMOKE_TEST=1 and BROTATO_SMOKE_TEST_OUT=<file>; the
 # mod's smoke helper writes a JSON result and quits.
@@ -28,16 +34,20 @@ workspace="."
 project=""
 godot=""
 no_window=0
+mod=""
+all_mods=0
 smoke=0
 smoke_out=""
 playtest=0
-playtest_seconds=12
+playtest_seconds=""
+playtest_seconds_set=0
 playtest_out=""
 timeout=0
 
 usage() {
     cat <<'EOF'
 Usage: bash launch_test.sh [workspace] [--project DIR] [--godot PATH] [--no-window]
+                           [--mod MOD-ID] [--all-mods]
                            [--smoke] [--smoke-out FILE]
                            [--playtest] [--playtest-seconds SECONDS] [--playtest-out FILE]
                            [--timeout SECONDS]
@@ -62,6 +72,146 @@ scan_log_errors() {
     fi
 }
 
+contains_value() {
+    local needle="$1"
+    shift
+    local item
+    for item in "$@"; do
+        if [ "$item" = "$needle" ]; then return 0; fi
+    done
+    return 1
+}
+
+join_comma() {
+    local out="" item
+    for item in "$@"; do
+        [ -n "$item" ] || continue
+        out="${out:+$out, }$item"
+    done
+    printf '%s' "$out"
+}
+
+mod_index_of() {
+    local needle="$1" i
+    for ((i = 0; i < ${#mod_ids[@]}; i++)); do
+        if [ "${mod_ids[$i]}" = "$needle" ]; then
+            echo "$i"
+            return 0
+        fi
+    done
+    return 1
+}
+
+load_mods() {
+    mod_ids=()
+    mod_deps=()
+    mod_dirs=()
+    [ -n "$mods_dir" ] || return 0
+    local d id mf flat deps
+    for d in "$mods_dir"/*; do
+        [ -d "$d" ] || continue
+        id=$(basename "$d")
+        case "$id" in
+            .*) continue ;;
+        esac
+        mf="$d/manifest.json"
+        [ -f "$mf" ] || continue
+        flat=$(tr -d '\r\n\t ' < "$mf" 2>/dev/null)
+        deps=$(printf '%s' "$flat" | grep -o '"dependencies":\[[^]]*\]' | head -n 1 | sed 's/^"dependencies":\[//; s/\]$//' | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' || true)
+        mod_ids+=("$id")
+        mod_deps+=("$deps")
+        mod_dirs+=("$d")
+    done
+}
+
+load_recipe() {
+    local path="$1"
+    recipe_character=""
+    recipe_items=""
+    recipe_weapons=""
+    recipe_seconds=""
+    if command -v python3 >/dev/null 2>&1; then
+        local out
+        if ! out=$(python3 - "$path" <<'PY'
+import json, sys
+
+path = sys.argv[1]
+try:
+    with open(path, encoding="utf-8-sig") as f:
+        data = json.load(f)
+except Exception as exc:
+    print("ERROR: invalid playtest recipe: %s: %s" % (path, exc), file=sys.stderr)
+    sys.exit(1)
+if not isinstance(data, dict):
+    print("ERROR: invalid playtest recipe: %s must contain a JSON object" % path, file=sys.stderr)
+    sys.exit(1)
+character = data.get("character")
+if not isinstance(character, str) or not character.strip():
+    print("ERROR: invalid playtest recipe: %s needs a non-empty string \"character\"" % path, file=sys.stderr)
+    sys.exit(1)
+def string_array(field):
+    value = data.get(field, [])
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        print("ERROR: invalid playtest recipe: %s \"%s\" must be an array of strings" % (path, field), file=sys.stderr)
+        sys.exit(1)
+    return [item.strip() for item in value if item.strip()]
+items = string_array("items")
+weapons = string_array("weapons")
+seconds = data.get("seconds", 12)
+if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds < 1:
+    print("ERROR: invalid playtest recipe: %s \"seconds\" must be an integer >= 1" % path, file=sys.stderr)
+    sys.exit(1)
+print(character.strip())
+print(",".join(items))
+print(",".join(weapons))
+print(seconds)
+PY
+        ); then
+            return 1
+        fi
+        recipe_character=$(printf '%s\n' "$out" | sed -n '1p')
+        recipe_items=$(printf '%s\n' "$out" | sed -n '2p')
+        recipe_weapons=$(printf '%s\n' "$out" | sed -n '3p')
+        recipe_seconds=$(printf '%s\n' "$out" | sed -n '4p')
+        return 0
+    fi
+    local flat
+    flat=$(tr -d '\r\n\t ' < "$path" 2>/dev/null) || flat=""
+    if [ -z "$flat" ]; then
+        echo "ERROR: invalid playtest recipe: $path is empty"
+        return 1
+    fi
+    recipe_character=$(printf '%s' "$flat" | grep -o '"character":"[^"]*"' | head -n 1 | sed 's/^"character":"//; s/"$//')
+    if [ -z "$recipe_character" ]; then
+        echo "ERROR: invalid playtest recipe: $path needs a non-empty string \"character\""
+        return 1
+    fi
+    if printf '%s' "$flat" | grep -q '"items":'; then
+        if ! printf '%s' "$flat" | grep -q '"items":\['; then
+            echo "ERROR: invalid playtest recipe: $path \"items\" must be an array of strings"
+            return 1
+        fi
+        recipe_items=$(printf '%s' "$flat" | grep -o '"items":\[[^]]*\]' | head -n 1 | sed 's/^"items":\[//; s/\]$//' | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' | tr '\n' ',' | sed 's/,$//')
+    fi
+    if printf '%s' "$flat" | grep -q '"weapons":'; then
+        if ! printf '%s' "$flat" | grep -q '"weapons":\['; then
+            echo "ERROR: invalid playtest recipe: $path \"weapons\" must be an array of strings"
+            return 1
+        fi
+        recipe_weapons=$(printf '%s' "$flat" | grep -o '"weapons":\[[^]]*\]' | head -n 1 | sed 's/^"weapons":\[//; s/\]$//' | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' | tr '\n' ',' | sed 's/,$//')
+    fi
+    if printf '%s' "$flat" | grep -q '"seconds":'; then
+        recipe_seconds=$(printf '%s' "$flat" | grep -o '"seconds":[0-9][0-9]*' | head -n 1 | sed 's/.*://')
+        if [ -z "$recipe_seconds" ] || [ "$recipe_seconds" -lt 1 ] 2>/dev/null; then
+            echo "ERROR: invalid playtest recipe: $path \"seconds\" must be an integer >= 1"
+            return 1
+        fi
+    else
+        recipe_seconds=12
+    fi
+    return 0
+}
+
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --project) [ "$#" -ge 2 ] || { echo "ERROR: --project needs a folder"; exit 2; }; project="$2"; shift 2 ;;
@@ -69,12 +219,15 @@ while [ "$#" -gt 0 ]; do
         --godot) [ "$#" -ge 2 ] || { echo "ERROR: --godot needs a path"; exit 2; }; godot="$2"; shift 2 ;;
         --godot=*) godot="${1#*=}"; shift ;;
         --no-window) no_window=1; shift ;;
+        --mod) [ "$#" -ge 2 ] || { echo "ERROR: --mod needs a mod id"; exit 2; }; mod="$2"; shift 2 ;;
+        --mod=*) mod="${1#*=}"; shift ;;
+        --all-mods) all_mods=1; shift ;;
         --smoke) smoke=1; shift ;;
         --smoke-out) [ "$#" -ge 2 ] || { echo "ERROR: --smoke-out needs a file"; exit 2; }; smoke_out="$2"; shift 2 ;;
         --smoke-out=*) smoke_out="${1#*=}"; shift ;;
         --playtest) playtest=1; shift ;;
-        --playtest-seconds) [ "$#" -ge 2 ] || { echo "ERROR: --playtest-seconds needs seconds"; exit 2; }; playtest_seconds="$2"; shift 2 ;;
-        --playtest-seconds=*) playtest_seconds="${1#*=}"; shift ;;
+        --playtest-seconds) [ "$#" -ge 2 ] || { echo "ERROR: --playtest-seconds needs seconds"; exit 2; }; playtest_seconds="$2"; playtest_seconds_set=1; shift 2 ;;
+        --playtest-seconds=*) playtest_seconds="${1#*=}"; playtest_seconds_set=1; shift ;;
         --playtest-out) [ "$#" -ge 2 ] || { echo "ERROR: --playtest-out needs a file"; exit 2; }; playtest_out="$2"; shift 2 ;;
         --playtest-out=*) playtest_out="${1#*=}"; shift ;;
         --timeout) [ "$#" -ge 2 ] || { echo "ERROR: --timeout needs seconds"; exit 2; }; timeout="$2"; shift 2 ;;
@@ -96,7 +249,7 @@ if [ "$smoke" -eq 1 ] && [ "$playtest" -eq 1 ]; then
     echo "ERROR: --smoke and --playtest are mutually exclusive"
     exit 2
 fi
-if [ "$playtest" -eq 1 ]; then
+if [ "$playtest_seconds_set" -eq 1 ]; then
     case "$playtest_seconds" in
         ''|*[!0-9]*) echo "ERROR: --playtest-seconds must be an integer"; exit 2 ;;
     esac
@@ -207,6 +360,116 @@ for id in "${profile_ids[@]}"; do
     fi
 done
 
+mods_dir=""
+if [ -d "$workspace/mods-unpacked" ]; then
+    mods_dir="$workspace/mods-unpacked"
+elif [ -d "$project/mods-unpacked" ]; then
+    mods_dir="$project/mods-unpacked"
+fi
+load_mods
+
+target_mod="$mod"
+active_mods=()
+if [ "${#mod_ids[@]}" -gt 0 ]; then
+    active_mods=("${mod_ids[@]}")
+fi
+if [ -n "$target_mod" ]; then
+    if ! mod_index_of "$target_mod" >/dev/null; then
+        echo "ERROR: unknown mod for --mod: $target_mod"
+        exit 2
+    fi
+    closure=()
+    pending=("$target_mod")
+    missing=()
+    while [ "${#pending[@]}" -gt 0 ]; do
+        last=$(( ${#pending[@]} - 1 ))
+        current="${pending[$last]}"
+        unset "pending[$last]"
+        if [ "${#closure[@]}" -gt 0 ] && contains_value "$current" "${closure[@]}"; then
+            continue
+        fi
+        idx=$(mod_index_of "$current") || { missing+=("$current"); continue; }
+        closure+=("$current")
+        if [ -n "${mod_deps[$idx]}" ]; then
+            while IFS= read -r dep; do
+                [ -n "$dep" ] || continue
+                if mod_index_of "$dep" >/dev/null; then
+                    pending+=("$dep")
+                else
+                    missing+=("$dep")
+                fi
+            done <<< "${mod_deps[$idx]}"
+        fi
+    done
+    if [ "${#missing[@]}" -gt 0 ]; then
+        missing_text=$(printf '%s\n' "${missing[@]}" | sort -u | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+        echo "ERROR: --mod $target_mod has missing required dependencies: $missing_text"
+        exit 1
+    fi
+    if [ "$all_mods" -eq 0 ]; then
+        active_mods=("${closure[@]}")
+    fi
+fi
+
+profile_path=""
+if [ "${#mod_ids[@]}" -gt 0 ]; then
+    profile_path="$test_user_base/mod_user_profiles.json"
+    {
+        printf '{\n  "current_profile": "default",\n  "profiles": {\n    "default": {\n      "mod_list": {\n'
+        first_entry=1
+        for id in "${mod_ids[@]}"; do
+            if [ "$first_entry" -eq 1 ]; then
+                first_entry=0
+            else
+                printf ',\n'
+            fi
+            if [ "${#active_mods[@]}" -gt 0 ] && contains_value "$id" "${active_mods[@]}"; then
+                printf '        "%s": {"is_active": true, "current_config": "default"}' "$id"
+            else
+                printf '        "%s": {"is_active": false}' "$id"
+            fi
+        done
+        printf '\n      }\n    }\n  }\n}\n'
+    } > "$profile_path" || exit 2
+fi
+
+recipe_path=""
+recipe_loaded=0
+recipe_character=""
+recipe_items=""
+recipe_weapons=""
+recipe_seconds=""
+if [ "$playtest" -eq 1 ]; then
+    if [ -n "$target_mod" ]; then
+        recipe_idx=$(mod_index_of "$target_mod")
+        recipe_path="${mod_dirs[$recipe_idx]}/.brotato-playtest.json"
+        if [ -f "$recipe_path" ]; then
+            if ! load_recipe "$recipe_path"; then
+                exit 1
+            fi
+            recipe_loaded=1
+        else
+            echo "warn: no playtest recipe at $recipe_path; using helper defaults/env"
+        fi
+    fi
+    if [ "$playtest_seconds_set" -eq 1 ]; then
+        :
+    elif [ -n "${BROTATO_PLAYTEST_SECONDS-}" ]; then
+        case "${BROTATO_PLAYTEST_SECONDS}" in
+            ''|*[!0-9]*) echo "ERROR: BROTATO_PLAYTEST_SECONDS must be an integer >= 1"; exit 2 ;;
+        esac
+        if [ "$BROTATO_PLAYTEST_SECONDS" -lt 1 ]; then
+            echo "ERROR: BROTATO_PLAYTEST_SECONDS must be an integer >= 1"
+            exit 2
+        fi
+        playtest_seconds="$BROTATO_PLAYTEST_SECONDS"
+    elif [ "$recipe_loaded" -eq 1 ]; then
+        playtest_seconds="$recipe_seconds"
+    else
+        playtest_seconds=12
+    fi
+fi
+
 result_path=""
 if [ "$smoke" -eq 1 ]; then
     if [ -z "$smoke_out" ]; then
@@ -242,6 +505,29 @@ echo "project: $project"
 echo "godot: $godot"
 echo "isolated user dir: $test_user"
 echo "profiles: $profiles"
+if [ "${#mod_ids[@]}" -gt 0 ]; then
+    active_text=""
+    if [ "${#active_mods[@]}" -gt 0 ]; then
+        active_text=$(join_comma "${active_mods[@]}")
+    fi
+    if [ -n "$target_mod" ]; then
+        if [ "$all_mods" -eq 1 ]; then
+            echo "mods: all target=$target_mod active=${#active_mods[@]}"
+        else
+            echo "mods: isolated target=$target_mod active=${#active_mods[@]}"
+        fi
+    else
+        echo "mods: all active=${#active_mods[@]}"
+    fi
+    echo "active mods: $active_text"
+    echo "mod profile: $profile_path"
+else
+    echo "mods: none (no mods-unpacked/ manifest found)"
+fi
+if [ "$recipe_loaded" -eq 1 ]; then
+    echo "playtest recipe: $recipe_path"
+    echo "playtest seconds: $playtest_seconds"
+fi
 if [ "$smoke" -eq 1 ]; then
     echo "smoke result: $result_path"
 elif [ "$playtest" -eq 1 ]; then
@@ -259,10 +545,29 @@ if [ "$platform" = "macos" ]; then
 else
     isolate_env=(XDG_DATA_HOME="$test_user")
 fi
+if [ -n "$target_mod" ]; then
+    if [ "$smoke" -eq 1 ]; then
+        isolate_env+=("BROTATO_SMOKE_TEST_MOD=$target_mod")
+    fi
+    if [ "$playtest" -eq 1 ]; then
+        isolate_env+=("BROTATO_PLAYTEST_MOD=$target_mod")
+    fi
+fi
 if [ "$smoke" -eq 1 ]; then
     isolate_env+=(BROTATO_SMOKE_TEST=1 "BROTATO_SMOKE_TEST_OUT=$result_path")
 elif [ "$playtest" -eq 1 ]; then
     isolate_env+=(BROTATO_PLAYTEST=1 "BROTATO_PLAYTEST_OUT=$result_path" "BROTATO_PLAYTEST_SECONDS=$playtest_seconds")
+    if [ "$recipe_loaded" -eq 1 ]; then
+        if [ -z "${BROTATO_PLAYTEST_CHARACTER+x}" ]; then
+            isolate_env+=("BROTATO_PLAYTEST_CHARACTER=$recipe_character")
+        fi
+        if [ -z "${BROTATO_PLAYTEST_ITEMS+x}" ]; then
+            isolate_env+=("BROTATO_PLAYTEST_ITEMS=$recipe_items")
+        fi
+        if [ -z "${BROTATO_PLAYTEST_WEAPONS+x}" ]; then
+            isolate_env+=("BROTATO_PLAYTEST_WEAPONS=$recipe_weapons")
+        fi
+    fi
 fi
 
 (
