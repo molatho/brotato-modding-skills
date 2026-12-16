@@ -3,7 +3,8 @@
 
 Usage:
     launch_test.py [workspace] [--project DIR] [--godot PATH] [--no-window]
-                   [--mod MOD-ID] [--all-mods]
+                   [--mod MOD-ID] [--all-mods] [--all-subscriptions]
+                   [--local-zip ZIP] [--exclude-subscription MOD-ID]
                    [--smoke] [--smoke-out FILE]
                    [--playtest] [--playtest-seconds SECONDS] [--playtest-out FILE]
                    [--progress] [--progress-out FILE] [--fresh-profile]
@@ -27,6 +28,9 @@ Mod selection:
     the ModLoader editor options profile's disabled_mods list so their
     manifests/configs are skipped; the original file is restored afterward.
     Without --mod all mods are active and no recipe is loaded.
+    --all-subscriptions activates the user's subscribed Workshop zips. Because
+    the editor test path loads zip mods through resource packs, local mods are
+    staged as explicit --local-zip packages for that mode.
 
 Smoke mode:
     Sets BROTATO_SMOKE_TEST=1 and BROTATO_SMOKE_TEST_OUT=<file>; the mod's smoke
@@ -60,6 +64,7 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -358,6 +363,109 @@ def write_mod_profile(test_user, platform_name, mods, active):
         return None
 
 
+def workshop_content_dir(platform_name):
+    candidates = []
+    real = real_brotato_user_dir(platform_name)
+    if real is not None:
+        profile_path = real / "mod_user_profiles.json"
+        try:
+            data = json.loads(profile_path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            profiles = data.get("profiles", {})
+            profile = profiles.get(data.get("current_profile", "default"), {})
+            entries = profile.get("mod_list", {}) if isinstance(profile, dict) else {}
+            if isinstance(entries, dict):
+                for entry in entries.values():
+                    if not isinstance(entry, dict) or not entry.get("is_active"):
+                        continue
+                    zip_path = entry.get("zip_path")
+                    if isinstance(zip_path, str) and zip_path:
+                        candidate = Path(zip_path).expanduser().parent.parent
+                        if candidate.name == "1942280":
+                            candidates.append(candidate)
+    for root in steam_roots(platform_name):
+        candidates.append(root / "steamapps" / "workshop" / "content" / "1942280")
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def zip_mod_ids(zip_path):
+    try:
+        with zipfile.ZipFile(zip_path) as archive:
+            mod_ids = set()
+            for name in archive.namelist():
+                parts = name.split("/")
+                if len(parts) == 3 and parts[0] == "mods-unpacked" and parts[2] == "manifest.json":
+                    mod_ids.add(parts[1])
+            return mod_ids
+    except (OSError, zipfile.BadZipFile):
+        return set()
+
+
+def read_subscription_mods(workshop_dir, skip_mod_ids):
+    subscriptions = {}
+    for folder in sorted(workshop_dir.iterdir(), key=lambda path: path.name):
+        if not folder.is_dir():
+            continue
+        for zip_path in sorted(folder.glob("*.zip")):
+            mod_ids = zip_mod_ids(zip_path)
+            if not mod_ids or mod_ids & skip_mod_ids:
+                continue
+            for mod_id in sorted(mod_ids):
+                subscriptions.setdefault(mod_id, zip_path.resolve())
+    return subscriptions
+
+
+def stage_subscription_mods(workspace, subscriptions, local_zip_paths=()):
+    stage_dir = workspace / ".tools" / "test-subscription-mods"
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    for old_zip in stage_dir.glob("*.zip"):
+        try:
+            old_zip.unlink()
+        except OSError:
+            pass
+    for zip_path in local_zip_paths:
+        shutil.copy2(zip_path, stage_dir / Path(zip_path).name)
+    for mod_id, zip_path in subscriptions.items():
+        source = Path(zip_path)
+        target_name = "%s__%s" % (source.parent.name, source.name)
+        shutil.copy2(source, stage_dir / target_name)
+    return stage_dir
+
+
+def add_subscription_profile_entries(profile_path, subscriptions):
+    try:
+        data = json.loads(profile_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return 0
+    try:
+        entries = data["profiles"]["default"]["mod_list"]
+    except (KeyError, TypeError):
+        return 0
+    if not isinstance(entries, dict):
+        return 0
+    for mod_id, zip_path in subscriptions.items():
+        if mod_id in entries:
+            continue
+        entries[mod_id] = {
+            "is_active": True,
+            "current_config": "default",
+            "zip_path": str(zip_path).replace("\\", "/"),
+        }
+    represented = sum(1 for mod_id in subscriptions if mod_id in entries)
+    try:
+        with open(profile_path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+    except OSError:
+        return 0
+    return represented
+
+
 def load_playtest_recipe(path):
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -459,6 +567,9 @@ def main(argv=None):
     parser.add_argument("--no-window", action="store_true", help="pass --no-window (headless-style run)")
     parser.add_argument("--mod", default="", help="target mod id; isolate it plus required dependencies and use its playtest recipe")
     parser.add_argument("--all-mods", action="store_true", help="with --mod, enable every mod instead of only the target and its required dependencies")
+    parser.add_argument("--all-subscriptions", action="store_true", help="load the user's subscribed Workshop zips; implies all local mods")
+    parser.add_argument("--local-zip", action="append", default=[], help="with --all-subscriptions, substitute this local mod zip for its subscribed version (repeatable)")
+    parser.add_argument("--exclude-subscription", action="append", default=[], help="with --all-subscriptions, omit the subscribed zip containing this mod id (repeatable)")
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument("--smoke", action="store_true", help="enable BROTATO_SMOKE_TEST and expect a content result file")
     mode_group.add_argument("--playtest", action="store_true", help="enable BROTATO_PLAYTEST and expect a gameplay result plus clean logs")
@@ -538,13 +649,51 @@ def main(argv=None):
         env[SMOKE_MOD_ENV] = target
         env[PLAYTEST_MOD_ENV] = target
         env[PROGRESS_MOD_ENV] = target
+    if args.all_subscriptions:
+        active_mods = set(mod_index)
 
     profile_path = None
+    staging_dir = None
     if mod_index:
         profile_path = write_mod_profile(test_user, platform_name, mod_index, active_mods)
         if profile_path is None:
             print("ERROR: could not write the isolated ModLoader user profile under %s" % test_user)
             return 2
+
+    if args.all_subscriptions:
+        if profile_path is None:
+            print("ERROR: --all-subscriptions needs a mods-unpacked profile")
+            return 2
+        workshop_dir = workshop_content_dir(platform_name)
+        if workshop_dir is None:
+            print("ERROR: could not find a subscribed Workshop content directory")
+            return 2
+        local_zip_paths = []
+        for value in args.local_zip:
+            local_zip = Path(value).expanduser()
+            if not local_zip.is_absolute():
+                local_zip = workspace / local_zip
+            local_zip = local_zip.resolve()
+            if not local_zip.is_file():
+                print("ERROR: local zip not found: %s" % local_zip)
+                return 2
+            local_zip_paths.append(local_zip)
+        local_zip_mod_ids = set()
+        for local_zip in local_zip_paths:
+            local_zip_mod_ids.update(zip_mod_ids(local_zip))
+        excluded_mod_ids = set(args.exclude_subscription)
+        if target and target not in local_zip_mod_ids:
+            print("ERROR: --all-subscriptions with --mod requires --local-zip for the target")
+            return 2
+        subscriptions = read_subscription_mods(workshop_dir, local_zip_mod_ids | excluded_mod_ids)
+        represented = add_subscription_profile_entries(profile_path, subscriptions)
+        if not subscriptions or represented != len(subscriptions):
+            print("ERROR: could not add all subscribed Workshop mods to the test profile")
+            return 2
+        staging_dir = stage_subscription_mods(workspace, subscriptions, local_zip_paths)
+        print("workshop subscriptions: %d from %s" % (len(subscriptions), workshop_dir))
+        print("local packages: %d" % len(local_zip_paths))
+        print("staged subscription zips: %s" % staging_dir)
 
     playtest_seconds = PLAYTEST_DEFAULT_SECONDS
     recipe = None
@@ -640,6 +789,8 @@ def main(argv=None):
     command = [str(godot), "--path", str(project)]
     if args.no_window:
         command.append("--no-window")
+    if staging_dir is not None:
+        command.append("--mods-path=%s" % staging_dir)
 
     print("project: %s" % project)
     print("godot: %s" % godot)
