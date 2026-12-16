@@ -3,7 +3,8 @@
 `publish_mod.py`, `publish_mod.ps1`, and `publish_mod.sh` are conveniences. They validate a built
 zip, drive a headless GodotSteam uploader, and maintain `.brotato-publish.json`. If you or the user
 will not execute code from this repository, use this manual path instead. It covers every helper
-mode: prepare, first upload, update, and record an id after an upload done elsewhere.
+mode: prepare, first upload, update, workshop-page scaffold, and record an id after an upload done
+elsewhere.
 
 The official `GodotWorkshopUtility.exe` is a GUI application; its `--help` output only describes
 Godot engine flags, not an upload CLI. Use the GUI or a SteamCMD/Steamworks flow of your choice, then
@@ -48,10 +49,27 @@ Create or edit it by hand:
   changing tags.
 - `last_published_version` / `last_published_at` / `last_published_zip` are bookkeeping; set them
   after a successful upload if you want the same records the helper writes.
-- Keep `preview` workspace-relative or absolute. Title is set to the mod id (zip filename base) by
-  the official uploader; descriptions and extra images are managed on the Steam page.
+- Keep `preview` workspace-relative or absolute. The helper sets the title to the mod id only for a
+  new item or an empty existing title; if you set a title on the Workshop page, later helper updates
+  retain it. The official GUI utility instead sets the title from the selected zip's filename; set
+  the title after an official-GUI upload or use the helper if retaining it matters.
+- Descriptions, change notes, and extra images are managed on the Steam page. The helper does not
+  upload them. See the manual page-copy section below.
 - This file is inside the mod folder but excluded from release zips because it starts with
   `.brotato-`.
+
+## Manual page copy (WORKSHOP.md)
+
+The helper can scaffold `docs/mods/<ModId>/WORKSHOP.md` (without executing the helper, create the
+file by hand). It is a copy/checklist, not an upload input. Include:
+
+- helper-managed values: Workshop item id, preview path, visibility, tags, manifest version;
+- manual page fields: title note, description, required and optional dependencies, change notes,
+  screenshots/additional images;
+- the title-retention rule and an upload checklist.
+
+The helper never overwrites an existing `WORKSHOP.md` and never parses it. When using the manual
+upload path, copy the description/change notes/dependencies into the Steam page by hand.
 
 ## 3. Upload with the official GodotWorkshopUtility
 
@@ -68,7 +86,9 @@ Create or edit it by hand:
 5. Select the preview image and any of the tags shown from `steam_data.json` if you want to change
    them. Accept the Steam Workshop legal agreement if prompted.
 6. After upload, edit the title/description/images, dependencies, and visibility on the Steam
-   Workshop page. Dependencies are not copied into the zip and must be declared/subscribed on
+   Workshop page. The official utility derives the title from the zip filename and overwrites it on
+   its next upload; set a custom title after the official upload (or use the helper, which retains an
+   existing title). Dependencies are not copied into the zip and must be declared/subscribed on
    Steam.
 7. Put the resulting id into `workshop_id` in the metadata file. For bookkeeping you can also set
    `preview`, `visibility`, `tags`, `last_published_version`, `last_published_at` (UTC,

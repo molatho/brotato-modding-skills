@@ -3,6 +3,8 @@
 Extracted from the vanilla game (`singletons/player_run_data.gd` `init_effects()`/`init_stats()` and `singletons/run_data.gd`). 
 These are the **hashed keys** the game stores in `RunData.effects` / `PlayerRunData.effects`; the `.tres` `key` string is converted with `Keys.generate_hash()`. Total 209 unique keys: 16 primary stats, 180 secondary/effect keys, and 13 `gain_stat_*` growth hooks (generated from the stat list and omitted below).
 
+The generated `gain_stat_*` keys are **effectiveness** pseudo-stats. `RunData.get_stat_gain()` turns them into a multiplier: `1 + value/100`. `StatGainsModificationEffect` writes them from `stats_modified`; the player-facing "+X% damage effectiveness" wording is this mechanism. Examples include `gain_stat_ranged_damage`, `gain_stat_percent_damage`, `gain_stat_elemental_damage`, and the `Keys`-declared `gain_stat_max_hp`, `gain_stat_armor`, `gain_stat_crit_chance`, `gain_stat_luck`, and `gain_stat_attack_speed`; see `PlayerRunData.init_effects()`. The `brotato-effects` SKILL has a minimal example and the `brotato-progression` skill has the full table.
+
 **Before using a key, prove it has a reader**: grep `res://singletons/` and `res://effects/` for the key string. An unread key is a silent no-op. An exhaustive prose description of every effect is deliberately not reproduced here — see `res://effects/items/*.gd` and the Brotato Wiki *Modding Effects* page.
 
 ## Primary stat keys (16)

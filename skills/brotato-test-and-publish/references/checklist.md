@@ -14,7 +14,7 @@
 - [ ] GDScript is Godot 3.6 syntax (no `@export`, no `await`, no typed arrays).
 - [ ] Content is registered through `ItemSetData` + `UpdateData` (not direct `ItemService` appends), after autoload initialization (deferred from `_ready()`, not `_init()`), and the registration ends with cache invalidation → `refresh_active_update_data()` → `add_unlocked_by_default()` → `init_unlocked_pool()`.
 - [ ] Translation rows exist for every `name` / `text_key` used.
-- [ ] If present, `.brotato-playtest.json` has a non-empty `character` string, string arrays for `items`/`weapons`, and an optional integer `seconds` >= 1.
+- [ ] If present, `.brotato-playtest.json` has a non-empty `character` string, string arrays for `items`/`weapons`/`challenges`/`expected_starting_items`/`expected_starting_weapons`, and an optional integer `seconds` >= 1.
 - [ ] Built zip contains no `.brotato-*` workspace metadata files (such as the playtest recipe).
 
 Run both validators and the builder (all variants exit 0 = OK, 1 = failure, 2 = usage/IO):
@@ -45,10 +45,11 @@ script to run it over every real own mod folder (dependency links are skipped).
 - [ ] No `FATAL`/`ERROR` from `ModLoader:*` in `modloader.log`.
 - [ ] `godot.log` has no script-parse errors attributable to your files.
 - [ ] `launch_test --mod <ModId> --smoke` exits 0 and `.tools/test-results/smoke_test.json` has `"ok": true`; configured items/weapons/characters were found and unlocked.
-- [ ] For runtime-only code paths (summons, clones, projectiles, animations, item triggers, structures), `launch_test --mod <ModId> --playtest` exits 0 with `.tools/test-results/playtest.json` containing `"ok": true`.
-- [ ] In a multi-mod workspace, the isolated target set is the mod plus required dependencies, and the all-mods set (`--all-mods`) is also verified for local integration.
-- [ ] The target's `.brotato-playtest.json` was used (the launcher prints `playtest recipe:`) and explicit env values/`--playtest-seconds` were not silently overriding the intended scenario.
-- [ ] `BROTATO_SMOKE_TEST_MOD` / `BROTATO_PLAYTEST_MOD` (when `--mod` is used) leave non-target helpers inactive.
+- [ ] For runtime-only code paths (summons, clones, projectiles, animations, item triggers, structures), `launch_test --mod <ModId> --playtest` exits 0 with `.tools/test-results/playtest.json` containing `"ok": true`; inspect its `starting_inventory` when starting gear is relevant.
+- [ ] For challenges, rewards, or automatic starting kits, `launch_test --mod <ModId> --progress --fresh-profile` exits 0 with `.tools/test-results/progress.json` containing `"ok": true`; the challenge was not already complete and the starting-inventory check passed.
+- [ ] In a multi-mod workspace, the isolated target set is the mod plus required dependencies, and the all-mods set (`--all-mods`) is also verified for local integration. Isolated target runs skip unrelated mods via the temporary ModLoader `disabled_mods` edit and still restore the options profile afterward.
+- [ ] The target's `.brotato-playtest.json` was used (the launcher prints `test recipe:`) and explicit env values/`--playtest-seconds` were not silently overriding the intended scenario.
+- [ ] `BROTATO_SMOKE_TEST_MOD` / `BROTATO_PLAYTEST_MOD` / `BROTATO_PROGRESS_TEST_MOD` (when `--mod` is used) leave non-target helpers inactive.
 - [ ] The playtest scenario includes the custom character/items/weapons that exercise the changed code; a base character alone is not enough.
 - [ ] The playtest's log scan reports no unignored `SCRIPT ERROR` / `ERROR` / `FATAL` lines; known engine shutdown messages are ignored.
 - [ ] Content appears via DebugService: `Add All Items` / `Add All Weapons`, or `Debug Items` / `Debug Weapons`.

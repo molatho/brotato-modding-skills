@@ -4,16 +4,19 @@
 #   publish_mod.ps1 <mod-folder> [-Workspace ROOT] [-Zip ZIP]
 #                  [-Preview IMAGE] [-Visibility public|friends|private|unlisted]
 #                  [-Tags CSV] [-WorkshopId ID] [-New] [-Upload]
-#                  [-Record ID] [-Godot PATH] [-Timeout SECONDS]
+#                  [-WorkshopPage] [-Record ID] [-Godot PATH] [-Timeout SECONDS]
 #
 # Modes:
-#   (default)   validate and print the planned upload (no side effects)
-#   -Upload     upload/update through a command-line GodotSteam uploader
-#   -Record ID  record an item id after an upload done elsewhere
+#   (default)       validate and print the planned upload (no side effects)
+#   -Upload         upload/update through a command-line GodotSteam uploader
+#   -WorkshopPage   scaffold docs/mods/<ModId>/WORKSHOP.md and exit
+#   -Record ID      record an item id after an upload done elsewhere
 #
 # Bookkeeping is stored in <mod-folder>/.brotato-publish.json. The helper uses
 # the same Steam Workshop APIs as GodotWorkshopUtility.exe, but runs headless
 # through the pinned GodotSteam executable. Steam must be running and logged in.
+# Existing Workshop titles are preserved; the mod id is used only for new items
+# or an empty title.
 # Exit codes: 0 success, 1 validation/publish failure, 2 usage/IO error.
 # Windows PowerShell 5.1 compatible.
 
@@ -28,6 +31,7 @@ param(
     [string]$WorkshopId = '',
     [switch]$New,
     [switch]$Upload,
+    [Alias('Page')][switch]$WorkshopPage,
     [string]$Record = '',
     [string]$Godot = '',
     [int]$Timeout = 120
@@ -200,6 +204,86 @@ function Write-MetadataOrExit([string]$Path, [object]$Meta) {
     }
 }
 
+function Get-WorkshopPageText([object]$Manifest, [string]$ModId, [string]$Version, [object]$Metadata) {
+    $dependencies = @()
+    $optionalDependencies = @()
+    if ($null -ne $Manifest.PSObject.Properties['dependencies'] -and $null -ne $Manifest.dependencies) {
+        $dependencies = @($Manifest.dependencies | Where-Object { $_ -is [string] -and $_.Trim() -ne '' })
+    }
+    if ($null -ne $Manifest.PSObject.Properties['optional_dependencies'] -and $null -ne $Manifest.optional_dependencies) {
+        $optionalDependencies = @($Manifest.optional_dependencies | Where-Object { $_ -is [string] -and $_.Trim() -ne '' })
+    }
+    $workshopId = [string](Get-MetaString $Metadata 'workshop_id')
+    $previewValue = [string](Get-MetaString $Metadata 'preview')
+    $visibilityValue = [string](Get-MetaString $Metadata 'visibility')
+    $tagList = @()
+    try { $tagList = @(Get-MetaTags $Metadata | ForEach-Object { $_ }) } catch { $tagList = @() }
+    $description = ''
+    if ($null -ne $Manifest.PSObject.Properties['description'] -and $null -ne $Manifest.description) {
+        $description = [string]$Manifest.description
+    }
+    $dependencyText = if ($dependencies.Count -gt 0) { $dependencies -join ', ' } else { '(none)' }
+    $optionalText = if ($optionalDependencies.Count -gt 0) { $optionalDependencies -join ', ' } else { '(none)' }
+    $tagText = if ($tagList.Count -gt 0) { $tagList -join ', ' } else { '(none)' }
+    $lines = @(
+        "# Workshop page - $ModId",
+        '',
+        'This file is a local copy/checklist for the Steam Workshop page. publish_mod does not',
+        'parse or upload it. Use it to keep the page description, change notes, and dependency',
+        'list ready while the helper uploads the zip, preview, tags, visibility, and title.',
+        '',
+        '## Helper-managed fields',
+        '',
+        "- Workshop item: $(if ($workshopId -ne '') { $workshopId } else { '(not set)' })",
+        "- Preview: $(if ($previewValue -ne '') { $previewValue } else { '(none)' })",
+        "- Visibility: $(if ($visibilityValue -ne '') { $visibilityValue } else { '(leave unchanged)' })",
+        "- Tags: $tagText",
+        "- Manifest version: $Version",
+        '',
+        'The title is set to the mod id only when creating an item or when the Workshop title',
+        'is empty. If a title already exists on the Workshop page, uploads retain it.',
+        '',
+        '## Manual page fields',
+        '',
+        '### Title',
+        '',
+        "Suggested title / mod id: ``$ModId``",
+        '',
+        'If you set a custom title on the Steam Workshop page, the helper preserves it.',
+        '',
+        '### Description',
+        '',
+        "Manifest description: $(if ($description -ne '') { $description } else { '(empty)' })",
+        '',
+        '<!-- Paste or write the Workshop page description here. -->',
+        '',
+        '### Required dependencies',
+        '',
+        "Declared in manifest.json: $dependencyText",
+        "Optional dependencies: $optionalText",
+        '',
+        'Dependencies are not bundled in the zip; list/subscribe them on the Steam Workshop page.',
+        '',
+        '### Change notes',
+        '',
+        '<!-- Paste the change notes for the next published update here. -->',
+        '',
+        '### Screenshots and additional images',
+        '',
+        '<!-- Add screenshots or extra images on the Workshop page. -->',
+        '',
+        '## Upload checklist',
+        '',
+        '- [ ] Description matches this copy',
+        '- [ ] Change notes written',
+        '- [ ] Required dependencies listed on the Workshop page',
+        '- [ ] Preview, tags, and visibility set in `.brotato-publish.json`',
+        '- [ ] Title checked; leave it blank/unchanged to let the helper use the mod id',
+        ''
+    )
+    return ($lines -join "`n")
+}
+
 function Stage-Uploader([string]$WorkspaceRoot, [string]$SkillRoot) {
     $source = Join-Path (Join-Path (Join-Path $SkillRoot 'references') 'examples') 'workshop_uploader'
     if (-not (Test-Path -LiteralPath (Join-Path $source 'project.godot') -PathType Leaf) -or
@@ -305,6 +389,28 @@ try {
         $meta = [pscustomobject]@{}
     }
 
+    if ($WorkshopPage) {
+        if ($Upload -or $RecordGiven -or $New -or $WorkshopIdGiven -or $PreviewGiven -or $VisibilityGiven -or $TagsGiven) {
+            Write-Host 'ERROR: -WorkshopPage cannot be combined with upload/record/new/workshop-id/preview/visibility/tags'
+            exit 2
+        }
+        $pagePath = Join-Path (Join-Path (Join-Path (Join-Path $workspaceRoot 'docs') 'mods') $modId) 'WORKSHOP.md'
+        if (Test-Path -LiteralPath $pagePath -PathType Leaf) {
+            Write-Host "workshop page exists: $pagePath; not overwritten"
+            exit 0
+        }
+        try {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $pagePath) | Out-Null
+            [System.IO.File]::WriteAllText($pagePath, ((Get-WorkshopPageText $manifest $modId $version $meta) + "`n"), $Utf8NoBom)
+        }
+        catch {
+            Write-Host "ERROR: cannot write ${pagePath}: $($_.Exception.Message)"
+            exit 2
+        }
+        Write-Host "created workshop page: $pagePath"
+        exit 0
+    }
+
     if ($RecordGiven) {
         if ($Upload -or $New -or $WorkshopIdGiven -and $WorkshopId -ne '') {
             Write-Host 'ERROR: -Record cannot be combined with -Upload, -New, or -WorkshopId'
@@ -405,6 +511,7 @@ try {
     Write-Host ("preview: " + $(if ($null -ne $previewPath) { $previewPath } else { '(none)' }))
     Write-Host ("visibility: " + $(if ($visibilityValue -ne '') { $visibilityValue } else { '(leave unchanged)' }))
     Write-Host ("tags: " + $(if ($tagArray.Count -gt 0) { $tagArray -join ', ' } else { '(leave unchanged)' }))
+    Write-Host "title: $modId (sets only a new/empty title; existing Workshop title retained)"
     Write-Host ("metadata: $metadataPath (" + $(if (Test-Path -LiteralPath $metadataPath -PathType Leaf) { 'present' } else { 'will be created on success' }) + ')')
     Write-Host "tool: $godotPath"
     if (-not $Upload) {
@@ -429,6 +536,7 @@ try {
     if ($null -ne $outcome.Error) { throw $outcome.Error }
     $result = $outcome.Result
     Write-Host ("steam result: ok=$($result.ok) result=$($result.result) message=$($result.message)")
+    if ($result.title_preserved -eq $true) { Write-Host 'title: existing Workshop title retained' }
     if ($result.needs_tos -eq $true) { Write-Host 'Steam requires the Workshop legal agreement. Accept it in Steam, then rerun.' }
     $resultId = Normalize-Id ([string]$result.workshop_id)
     if ($resultId -ne '') { Write-Host "workshop_id: $resultId" }

@@ -79,8 +79,9 @@ not imply a release of any other mod in the repository.
 ## Release checklist (one mod)
 
 1. Edit only that mod's files and bump `version_number` in its `manifest.json`.
-2. Move its `docs/mods/<ModId>/CHANGELOG.md` entries from `Unreleased` into the new version.
-3. Validate/build that mod (`brotato-test-and-publish`) and run its tests.
+2. Move its `docs/mods/<ModId>/CHANGELOG.md` entries from `Unreleased` into the new version. Keep the optional `docs/mods/<ModId>/WORKSHOP.md` page copy current (scaffold with `brotato-publish`'s `publish_mod --workshop-page`; the helper never overwrites an existing file).
+3. Validate/build that mod (`brotato-test-and-publish`) and run its tests; when challenges,
+   rewards, or starting kits changed, include `launch_test --mod <ModId> --progress --fresh-profile`.
 4. Confirm `.brotato-playtest.json` is not in the built zip.
 5. Commit, tag `<ModId>@<version>`, and push the tag.
 6. Test the zip in the packaged/subscribed loop. Publish/update with `brotato-publish`'s
@@ -92,8 +93,11 @@ not imply a release of any other mod in the repository.
 Use `brotato-test-and-publish`'s `launch_test`. The two modes are:
 
 - **Isolated target:** `--mod <ModId>` enables only that mod plus its required dependency closure.
-  Optional dependencies stay off. Its playtest recipe supplies character/items/weapons/seconds. The
-  helper target variables mean only that mod's smoke/playtest helper runs.
+  Optional dependencies stay off. Its test recipe supplies character/items/weapons/seconds (and
+  progress challenge/expected-inventory fields). The helper target variables mean only that mod's
+  smoke/playtest/progress helper runs. The launcher also temporarily adds the other mods to the
+  ModLoader editor options profile's `disabled_mods` list (restored after the run), so unrelated
+  manifests/configs are skipped instead of logging on every target test.
 - **All at once:** add `--all-mods` to enable every mod under `mods-unpacked/`. With `--mod <ModId>`
   as well, the target mod's recipe and target-scoped helper still select the scenario; without
   `--mod`, all mods are active and no per-mod recipe is loaded.
@@ -102,9 +106,10 @@ The target closure is required dependencies only. If the scenario needs an optio
 use `--all-mods` with the target so the optional mod is loaded too. The all-at-once mode is also the
 way to check local mod-to-mod integration.
 
-Isolated mode changes ModLoader's active state; every manifest under `mods-unpacked/` is still
-read. A missing required dependency on an inactive mod can still be reported in the logs, so use
-`mods list` and `deps sync` to keep dependencies present across the workspace.
+The isolated launcher hides inactive mods from ModLoader's setup scan for that run; an all-mods run
+still scans every manifest. A missing required dependency in an active closure is an error; use
+`mods list` and `deps sync` to keep dependencies present across the workspace. `--fresh-profile`
+clears only the isolated test profile before launch.
 
 ## Playtest recipe
 
@@ -115,18 +120,24 @@ File: `mods-unpacked/<ModId>/.brotato-playtest.json`
   "character": "character_my_character",
   "items": ["item_my_thing"],
   "weapons": ["weapon_my_weapon"],
-  "seconds": 12
+  "seconds": 12,
+  "challenges": ["chal_my_character"],
+  "expected_starting_items": ["item_start_a", "item_start_b"],
+  "expected_starting_weapons": []
 }
 ```
 
 - `character` is required and non-empty.
 - `items` and `weapons` are optional arrays of ids (default `[]`).
 - `seconds` is optional; integer >= 1 (default 12).
+- Progress-only optional fields: `challenges` (empty/omitted derives `chal_<character suffix>`),
+  `expected_starting_items`, and `expected_starting_weapons` (duplicates express counts; an omitted
+  array means do not assert, an explicit empty array means assert none).
 - The launcher passes these as defaults. Explicit environment variables for character/items/weapons
   take precedence over the recipe. For seconds the order is `--playtest-seconds` > inherited
   `BROTATO_PLAYTEST_SECONDS` > recipe `seconds` > 12.
-- A missing recipe warns and lets the playtest helper use its own defaults; an invalid recipe with
-  `--mod` and `--playtest` is an error.
+- A missing recipe warns and lets the helper use its own defaults; an invalid recipe with
+  `--mod` and `--playtest`/`--progress` is an error.
 
 The helper examples in `brotato-test-and-publish` are the local reference; the recipe file only
 supplies environment values and never goes into the package.

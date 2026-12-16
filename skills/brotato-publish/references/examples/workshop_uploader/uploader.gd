@@ -3,6 +3,8 @@
 # main.gd/steam_service.gd (startItemUpdate, setItemTitle/Content/Preview/Tags,
 # submitItemUpdate, item_created/item_updated callbacks). The official utility is
 # GUI-only; this scene exposes the same upload operation through a JSON request.
+# Existing item titles are queried first and preserved; the configured title is
+# only set for new items or an existing item whose title is empty.
 #
 # The helper script (publish_mod.*) writes BROTATO_PUBLISH_CONFIG=<json path> and
 # copies this project to <workspace>/.tools/publish-uploader. Config keys:
@@ -11,7 +13,7 @@
 #   new_item: bool            (upload only)
 #   workshop_id: string       (empty for new_item)
 #   content_folder: string    (absolute path to the mod zip)
-#   title: string             (zip filename base / mod id)
+#   title: string             (used for new items or an empty existing title; existing titles are retained)
 #   preview: string           (absolute image path, optional)
 #   visibility: int           (0 public, 1 friends, 2 private, 3 unlisted; optional)
 #   tags: [string]            (optional; empty means leave unchanged)
@@ -32,6 +34,9 @@ var _needs_tos := false
 var _finished := false
 var _steam_ready := false
 var _update_handle := 0
+var _title_query_handle := 0
+var _title_query_active := false
+var _title_preserved := false
 
 
 func _ready() -> void:
@@ -54,6 +59,7 @@ func _ready() -> void:
 
     Steam.connect("item_created", self, "_on_item_created")
     Steam.connect("item_updated", self, "_on_item_updated")
+    Steam.connect("ugc_query_completed", self, "_on_ugc_query_completed")
 
     OS.set_environment("SteamAppId", str(_app_id))
     OS.set_environment("SteamGameId", str(_app_id))
@@ -88,7 +94,7 @@ func _ready() -> void:
     if _workshop_id.empty() or not _workshop_id.is_valid_integer():
         _finish(false, 8, "An existing upload needs a numeric workshop_id")
         return
-    _start_update()
+    _begin_existing_update()
 
 
 func _process(_delta: float) -> void:
@@ -96,7 +102,37 @@ func _process(_delta: float) -> void:
         Steam.run_callbacks()
 
 
-func _start_update() -> void:
+func _begin_existing_update() -> void:
+    # The official uploader overwrites the title. Preserve a title the author
+    # set on the Workshop page: query it first and only fall back to our title
+    # when the item's title is definitely empty. On any query failure, keep the
+    # existing title rather than risk clobbering it.
+    _title_query_handle = Steam.createQueryUGCDetailsRequest([int(_workshop_id)])
+    if _title_query_handle == 0:
+        _start_update(true)
+        return
+    _title_query_active = true
+    Steam.sendQueryUGCRequest(_title_query_handle)
+
+
+func _on_ugc_query_completed(handle: int, result: int, results_returned: int, _total_matching: int, _cached: bool) -> void:
+    if not _title_query_active or handle != _title_query_handle:
+        return
+    _title_query_active = false
+    var keep_title := true
+    if result == RESULT_OK and results_returned > 0:
+        var details = Steam.getQueryUGCResult(handle, 0)
+        if typeof(details) == TYPE_DICTIONARY and details.has("title"):
+            var existing_title := str(details.get("title", ""))
+            if existing_title.empty():
+                keep_title = false
+    Steam.releaseQueryUGCRequest(_title_query_handle)
+    _title_query_handle = 0
+    _title_preserved = keep_title
+    _start_update(keep_title)
+
+
+func _start_update(keep_title: bool = false) -> void:
     if _finished:
         return
     _update_handle = Steam.startItemUpdate(_app_id, int(_workshop_id))
@@ -104,13 +140,14 @@ func _start_update() -> void:
         _finish(false, 8, "startItemUpdate returned no handle")
         return
 
-    var title := str(_config.get("title", ""))
-    if title.empty():
-        _finish(false, 8, "No title supplied")
-        return
-    if not Steam.setItemTitle(_update_handle, title):
-        _finish(false, 8, "setItemTitle failed")
-        return
+    if not keep_title:
+        var title := str(_config.get("title", ""))
+        if title.empty():
+            _finish(false, 8, "No title supplied")
+            return
+        if not Steam.setItemTitle(_update_handle, title):
+            _finish(false, 8, "setItemTitle failed")
+            return
 
     var content := str(_config.get("content_folder", ""))
     if content.empty() or not File.new().file_exists(content):
@@ -152,7 +189,7 @@ func _on_item_created(result: int, file_id: int, needs_tos: bool) -> void:
         _workshop_id = str(file_id)
         _needs_tos = _needs_tos or needs_tos
         print("BROTATO_PUBLISH created item ", _workshop_id)
-        _start_update()
+        _start_update(false)
     else:
         _finish(false, result, "Workshop item creation failed", {"needs_tos": needs_tos})
 
@@ -174,6 +211,7 @@ func _finish(ok: bool, result: int, message: String, extra: Dictionary = {}) -> 
         "workshop_id": _workshop_id,
         "message": message,
         "needs_tos": _needs_tos,
+        "title_preserved": _title_preserved,
     }
     for key in extra.keys():
         if key != "needs_tos":

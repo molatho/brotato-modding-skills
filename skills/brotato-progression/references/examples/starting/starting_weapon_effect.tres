@@ -1,0 +1,15 @@
+; Adapted from the vanilla Archaeologist starting-weapon grant
+; (archaeologist_effect_start_with_whip.tres).
+[gd_resource type="Resource" load_steps=2 format=2]
+
+[ext_resource path="res://items/global/effect.gd" type="Script" id=1]
+
+[resource]
+script = ExtResource( 1 )
+key = "weapon_whip_1"
+text_key = "effect_starting_item"
+value = 1
+custom_key = "starting_weapon"
+storage_method = 1
+effect_sign = 3
+custom_args = [  ]

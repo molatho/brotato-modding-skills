@@ -10,6 +10,9 @@
 - uploads or updates the Workshop item through the same Steam UGC calls the official
   `GodotWorkshopUtility.exe` uses (`createItem`, `startItemUpdate`, `setItemTitle`,
   `setItemContent`, `setItemPreview`, `setItemTags`, `setItemVisibility`, `submitItemUpdate`);
+- queries an existing item's title and preserves it; the mod id is used only for new items or an
+  empty title;
+- can scaffold `docs/mods/<ModId>/WORKSHOP.md` with `--workshop-page` for the manual page copy;
 - records the returned Workshop item id, version, date, and zip path in the mod's
   `.brotato-publish.json`;
 - never stores or reads Steam credentials; Steam must be running and logged in.
@@ -28,7 +31,9 @@ The `modding` Steam branch carries the uploader depot, so switching to that bran
 **install** the official uploader when it is missing. On an install where
 `GodotWorkshopUtility.exe` and `steam_data.json` are already present, the executable can be launched
 without changing branches. This helper does not use the official GUI at all: its headless uploader
-uses the workspace's GodotSteam executable, so **no Steam branch switch is required**.
+uses the workspace's GodotSteam executable, so **no Steam branch switch is required**. The official
+utility overwrites the title with the selected zip's filename; the helper deliberately preserves an
+existing Workshop title instead.
 
 Branch switching is deliberately not automated. It changes the Steam installation (often requiring
 SteamCMD login and a game download) and can conflict with the running Steam client; do it once in the
@@ -68,9 +73,12 @@ known schema (use the Python/PowerShell variant or edit the file by hand if you 
 `--record ID` fills `workshop_id` without uploading; use it after an upload done through the
 official GUI.
 
-The helper sets the Workshop title to the mod id (the zip filename base), matching the official
-utility's behavior. Descriptions, change notes, screenshots, and additional images remain managed on
-the Steam Workshop page.
+The helper uses the mod id as the Workshop title only when creating an item or when the existing
+item's title is empty. Before updating an existing item it queries the item details; a non-empty
+title (including one the author set on the Steam Workshop page) is retained and `setItemTitle` is
+not called. If the title query fails, the helper skips the title write rather than risk overwriting
+it. Descriptions, change notes, screenshots, and additional images remain managed on the Steam
+Workshop page.
 
 ## Preview images
 
@@ -80,6 +88,22 @@ the Steam Workshop page.
 - The helper checks this before launching Steam.
 - Steam can cache an icon; the Wiki notes that an item icon/preview can only be changed with a new
   upload.
+
+## Manual page copy: `WORKSHOP.md`
+
+`publish_mod --workshop-page` (PowerShell `-WorkshopPage`/`-Page`, Bash `--workshop-page`/`--page`)
+creates `docs/mods/<ModId>/WORKSHOP.md` from the manifest and current bookkeeping and exits. It never
+overwrites an existing file. The file lists:
+
+- helper-managed fields (Workshop item id, preview, visibility, tags, manifest version);
+- manual page fields: title note, description, required/optional dependencies, change notes, and
+  screenshots/additional images;
+- the title-retention rule and an upload checklist.
+
+It is a copy checklist, not an upload input: the helper never parses it, and the page description
+and change notes remain manual Steam Workshop edits. The three helper variants generate equivalent
+sections; the Bash variant uses the current metadata and manifest values it can read without a JSON
+parser.
 
 ## Modes and examples
 
@@ -95,10 +119,14 @@ python scripts/publish_mod.py <mod-folder> --upload --workspace <workspace>
 
 # record an id from a manual/official-GUI upload
 python scripts/publish_mod.py <mod-folder> --record <workshop-id>
+
+# scaffold the manual page-copy checklist (does not overwrite an existing file)
+python scripts/publish_mod.py <mod-folder> --workshop-page
 ```
 
 PowerShell uses the same options with `-Name` switches (`-Workspace`, `-Preview`, `-Upload`, `-New`,
-`-Record`, `-Visibility`, `-Tags`, `-WorkshopId`, `-Godot`, `-Timeout`); Bash uses `--name` flags.
+`-Record`, `-Visibility`, `-Tags`, `-WorkshopId`, `-WorkshopPage`, `-Godot`, `-Timeout`); Bash uses
+`--name` flags.
 
 If metadata already has a `workshop_id`, `--new` is refused to avoid creating an accidental
 duplicate; remove the id from the file first.
@@ -117,6 +145,11 @@ duplicate; remove the id from the file first.
   reports it, so the next run can update it without creating another item.
 - **Wrong item updated**: inspect `workshop_id` in the per-mod metadata before using `--workshop-id`
   or `--record`.
+- **Custom title disappeared**: the official `GodotWorkshopUtility.exe` overwrites the title from the
+  selected zip's filename. Use the helper (which preserves an existing title) or set the title again
+  after an official-GUI re-upload.
+- **`WORKSHOP.md` did not change**: the scaffold intentionally leaves an existing file alone; edit it
+  manually or delete it and rerun `--workshop-page`.
 - **No actual upload was tested by the skill suite in CI**: Steam credentials and a live Workshop
   item are required. Always use the prepare mode first and inspect the planned item.
 
@@ -127,5 +160,6 @@ duplicate; remove the id from the file first.
   and Steam error codes; icon/preview and title overwrite notes.
 - <https://wiki.godotmodding.com/guides/modding/distributing_mods/> — Steam distribution notes.
 - <https://godotsteam.com/> — GodotSteam Workshop/UGC API documentation.
-- The GodotSteam v3.28 headers (`createItem`, `startItemUpdate`, `submitItemUpdate`, item callbacks,
-  visibility enums) used to implement the headless uploader.
+- The GodotSteam v3.28 headers (`createItem`, `startItemUpdate`, `submitItemUpdate`,
+  `createQueryUGCDetailsRequest`, `getQueryUGCResult`, item callbacks, visibility enums) used to
+  implement the headless uploader and existing-title preservation.

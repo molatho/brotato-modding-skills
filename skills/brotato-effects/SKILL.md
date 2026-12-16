@@ -1,6 +1,6 @@
 ---
 name: brotato-effects
-description: Author Brotato stat and mechanic effects using the vanilla effect system — pick from 209 existing effect keys, set key/custom_key/storage_method/effect_sign, reuse Effect subclasses, and write a custom Effect subclass only when no vanilla key has a reader. Use when modifying a stat, adding an item/weapon/character effect, formatting tooltip arguments, or when a chosen effect key silently does nothing.
+description: Author Brotato stat and mechanic effects using the vanilla effect system — pick from 209 existing effect keys, set key/custom_key/storage_method/effect_sign, reuse Effect subclasses, distinguish flat stats from gain_stat effectiveness pseudo-stats, and write a custom Effect subclass only when no vanilla key has a reader. Use when modifying a stat, adding an item/weapon/character effect, modeling "+X% damage effectiveness", formatting tooltip arguments, or when a chosen effect key silently does nothing.
 ---
 
 # Brotato Effects
@@ -58,6 +58,38 @@ custom_args = [ ]
 ```
 
 This is the vanilla Acid `+8 Max HP` effect.
+
+## Stat effectiveness is a pseudo-stat (`gain_*`)
+
+A flat `+X` stat and a `+X%` effectiveness modifier are different effects:
+
+- Flat: `key = "stat_ranged_damage"`, `storage_method = SUM`.
+- Effectiveness: `StatGainsModificationEffect` (`res://effects/items/stat_gains_modification_effect.gd`)
+  writes `value` into `gain_<stat>` for every entry in `stats_modified`. `RunData.get_stat_gain()`
+  reads `gain_<stat>` as `1 + value/100`, and `RunData.get_stat()` multiplies the stat by that gain.
+  The player-facing phrase "+25% Ranged Damage effectiveness" is this mechanism, not flat +25
+  Ranged Damage.
+
+```text
+script = ExtResource( 1 )          # res://effects/items/stat_gains_modification_effect.gd
+key = "effect_increase_stat_gains"
+text_key = ""
+value = 25
+custom_key = ""
+storage_method = 0                 # SUM
+effect_sign = 3                    # FROM_VALUE
+custom_args = [ ]
+stat_displayed = "stat_ranged_damage"
+stats_modified = [ "stat_ranged_damage" ]
+```
+
+`stat_displayed` is the tooltip/translation key; `stats_modified` uses actual stat ids (for the
+visible "Damage" stat, those start with `stat_percent_damage`, while `stat_displayed` is often
+`stat_damage`). The underlying storage can also be a plain `Effect` with
+`key = "gain_stat_ranged_damage"` and `SUM`; prefer the vanilla subclass because it builds the gain
+keys and tooltip arguments. Full table, multi-stat Damage example, and verification:
+`brotato-progression` skill's stat-effectiveness reference. The 13 generated `gain_stat_*` hooks are
+the ones `StatGainsModificationEffect` writes; ordinary flat effects use the `stat_*` key itself.
 
 ## Custom effect subclass
 

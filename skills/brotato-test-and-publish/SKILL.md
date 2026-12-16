@@ -1,6 +1,6 @@
 ---
 name: brotato-test-and-publish
-description: Test and package one or more Brotato mods — validate manifests and mod references, build and verify zips for one mod or every own mod, run the recovered project in an isolated profile with content smoke and gameplay playtest modes, select one mod (isolated target plus its required dependencies) or all mods at once, load per-mod playtest recipes, import CSVs, test the packaged Workshop loop, and read modloader.log/godot.log. Use when packaging a mod, debugging why it does not load, testing several mods in one workspace, verifying content or extension targets, or reproducing a crash that only happens in a live run. Use brotato-publish for the actual Workshop upload.
+description: Test and package one or more Brotato mods — validate manifests and mod references, build and verify zips for one mod or every own mod, run the recovered project in an isolated profile with content smoke, gameplay playtest, and progression/challenge test modes, reset a fresh isolated profile, select one mod (isolated target plus its required dependencies) or all mods at once, suppress unrelated-mod scanning for target tests, load per-mod test recipes, import CSVs, test the packaged Workshop loop, and read modloader.log/godot.log. Use when packaging a mod, debugging why it does not load, testing challenge rewards or starting loadouts, testing several mods in one workspace, verifying content or extension targets, or reproducing a crash that only happens in a live run. Use brotato-publish for the actual Workshop upload.
 ---
 
 # Brotato Test & Publish
@@ -13,7 +13,7 @@ dependency unbundling, content-registration migration, and runtime API fixes; th
 for validation, content smoke, gameplay playtests, and packaging.
 
 **No-trust fallback:** if the user or environment won't run scripts from this repository, follow
-the manual validation, zip, launch, import, content-smoke, and gameplay-playtest steps in
+the manual validation, zip, launch, import, content-smoke, gameplay-playtest, and progress steps in
 `scripts/README.md` instead of the helper scripts in `scripts/`.
 
 ## When to use
@@ -21,9 +21,11 @@ the manual validation, zip, launch, import, content-smoke, and gameplay-playtest
 - The mod must be tested as players will run it.
 - "Why isn't my mod loading?" / "How do I publish?"
 - A release needs a go/no-go check.
-- You need a runtime proof that content was found/unlocked, or CSVs need importing.
+- You need a runtime proof that content was found/unlocked, that challenge rewards/starting kits
+  apply, or CSVs need importing.
 - A run crashes or logs errors only when summons, clones, projectiles, animations, or item triggers execute.
 - The workspace has several mods and you need to test one mod in isolation or all of them together.
+- An isolated target test is noisy because unrelated mods' configs/logs still run.
 
 ## Workflow
 
@@ -116,14 +118,22 @@ are under `<workspace>/.tools/test-user/Brotato/logs/` (macOS:
 
 - `--mod <ModId>` (PowerShell `-Mod`, Bash `--mod`): enable only that mod plus its **required**
   dependency closure; optional dependencies stay off. Its
-  `mods-unpacked/<ModId>/.brotato-playtest.json` recipe is used for playtest defaults, and
-  `BROTATO_SMOKE_TEST_MOD` / `BROTATO_PLAYTEST_MOD` make other helper examples no-ops.
+  `mods-unpacked/<ModId>/.brotato-playtest.json` recipe is used for smoke/playtest/progress
+  defaults, and `BROTATO_SMOKE_TEST_MOD` / `BROTATO_PLAYTEST_MOD` / `BROTATO_PROGRESS_TEST_MOD` make
+  other helper examples no-ops. The launcher also temporarily adds the non-active mods to the
+  ModLoader editor options profile's `disabled_mods` list (restored after the run), so unrelated
+  manifests/configs are skipped instead of logging on every target test.
 - `--all-mods` (PowerShell `-AllMods`, Bash `--all-mods`): enable every mod under
   `mods-unpacked/`. Combine with `--mod <ModId>` to keep that mod's recipe/scenario while loading
   all mods for integration. Without `--mod`, all mods load and no per-mod recipe is selected.
+- `--fresh-profile` (PowerShell `-FreshProfile`, Bash `--fresh-profile`): delete the isolated
+  profile's game data before launch; never the real profile. Use it for challenge-chain tests.
 
 Without any selector, all mods are active (the previous behavior). A target mod with a missing
-required dependency is an error. Use `brotato-workspace`'s `mods list` to find ids.
+required dependency is an error. Use `brotato-workspace`'s `mods list` to find ids. The temporary
+ModLoader options edit touches only the recovered project's
+`addons/mod_loader/options/profiles/editor.tres`; avoid running it concurrently with an editor
+session on that project.
 
 Do **not** use `--editor --quit` for the first translation import; Godot 3.6 aborts the scan and no
 `.translation` files are written. `import_assets` opens the editor and polls each CSV's
@@ -165,7 +175,30 @@ seconds the order is `--playtest-seconds` > inherited environment > recipe > 12.
 the helper's own defaults/env apply
 (with a warning). Add `--all-mods` to keep the target scenario while loading every workspace mod.
 Exit 0 requires `"ok": true`, a completed run, and no unignored error lines. A passing content
-smoke is not runtime proof.
+smoke is not runtime proof. The playtest result also includes `starting_inventory` captured after
+`RunData.add_starting_items_and_weapons()` and before extra test items/weapons; the helper adds all
+of `character.starting_weapons` as a test shortcut.
+
+**Progress test.** For challenges, rewards, and automatic starting kits, copy
+`references/examples/progress_test.gd` next to `mod_main.gd` and add the `BROTATO_PROGRESS_TEST`
+hook from `references/test-automation.md`. The helper completes the configured challenge ids with
+`ChallengeService.complete_challenge(hash, false)`, checks each reward against
+`ProgressData.*_unlocked`, verifies cascaded challenge rewards, and compares the post-automatic
+starting inventory with optional `expected_starting_items` / `expected_starting_weapons` recipe
+arrays. Run it with a clean isolated save:
+
+```bash
+python  scripts/launch_test.py <workspace> --mod <ModId> --progress --fresh-profile --no-window
+powershell -ExecutionPolicy Bypass -File scripts/launch_test.ps1 <workspace> -Mod <ModId> -Progress -FreshProfile -NoWindow
+bash    scripts/launch_test.sh <workspace> --mod <ModId> --progress --fresh-profile --no-window
+```
+
+If `challenges` is omitted in the recipe, the helper derives `chal_<character id>` and fails when
+the challenge is missing. A challenge already complete fails the run, so `--fresh-profile` is the
+reliable chain check. `expected_starting_items` duplicates express counts; an explicit empty expected
+array asserts none. The result `ok` requires found challenges, a completion, all checked rewards
+unlocked, and the expected inventory. It does not start a live wave; use `--playtest` for runtime
+paths. See `references/test-automation.md` for the result shape and all flags.
 
 ### 4. Test in the packaged loop
 
@@ -199,11 +232,13 @@ No `FATAL`/`ERROR` from `ModLoader:*`; check `godot.log` for script-parse errors
 ### 5. Runtime verification
 
 - Always start a **fresh run** after changing the mod set.
-- Use the isolated launcher above (`--smoke` for content registration, `--playtest` for a live
-  run); use `--mod` for a target mod and its required closure, or `--all-mods` for integration. If
-  you launch manually, enable `DebugService → Disable Saving` first.
+- Use the isolated launcher above (`--smoke` for content registration, `--progress` for challenge
+  rewards/starting kits, `--playtest` for a live run); use `--mod` for a target mod and its required
+  closure, or `--all-mods` for integration. If you launch manually, enable
+  `DebugService → Disable Saving` first.
 - A passing content smoke does not prove a run works. Run the playtest with the custom
-  character/items/weapons that trigger the changed runtime code, and inspect both logs.
+  character/items/weapons that trigger the changed runtime code, and inspect both logs. Use
+  `--progress --fresh-profile` when the changed code is a challenge/starting-kit chain.
 - Content is reachable via DebugService (`Add All Items` / `Add All Weapons`, `Debug Items` /
   `Debug Weapons`) and the smoke result.
 - Settings file created with your defaults (if config is used); config paths are under the active

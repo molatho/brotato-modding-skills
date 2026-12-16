@@ -1,6 +1,6 @@
 ---
 name: brotato-modding-guide
-description: Orient users in the Brotato modding skill suite — which skill to use for what, where they are now, and the next steps from idea to tested/published mod. Use when the user asks where to start, what they can do, which skill to use, how to work on several mods in one workspace, for a roadmap or overview, or for general Brotato modding guidance before a concrete task.
+description: Orient users in the Brotato modding skill suite — which skill to use for what, where they are now, and the next steps from idea to tested/published mod, including challenges, starting kits, and other progression work. Use when the user asks where to start, what they can do, which skill to use, how to work on several mods in one workspace, for a roadmap or overview, or for general Brotato modding guidance before a concrete task.
 ---
 
 # Brotato Modding Guide
@@ -29,11 +29,12 @@ Then state where they seem to be and give 1–3 next steps. Don't ask them to re
 | `brotato-porting` | Porting an existing mod to a newer game build, replacing ContentLoader with NewContentLoader, or fixing a mod that broke after an update | Migration inventory, bundled-dependency cleanup, content-registration migration, API delta fixes, content/runtime verification |
 | `brotato-script-extension` | Changing existing game behaviour (mechanics, singletons, menus) | Scripts that `extends "res://…"`; the only patching mechanism (no hook API) |
 | `brotato-content-authoring` | Adding items, weapons, characters, stats, sets, content packs | `.tres` chains, set-based registration (`ItemSetData` + `UpdateData`), ContentLoader/NewContentLoader frameworks, character-body extensions |
-| `brotato-effects` | Choosing/writing item/weapon/character effects and tooltips | Existing effect keys or custom `Effect` subclasses; effect `.tres` |
+| `brotato-effects` | Choosing/writing item/weapon/character effects and tooltips | Existing effect keys or custom `Effect` subclasses; stat effectiveness / `gain_stat_*` |
+| `brotato-progression` | Challenges/unlock rewards, character-win detection, starting kits, unique items, class sets, stat effectiveness | `ChallengeData` + `chal_<character>` conventions, automatic vs choice starting gear, tier/price/stat tables, `WeaponData.sets`/`scaling_stats`, `StatGainsModificationEffect` |
 | `brotato-ui-modding` | Tooltips, menus, HUD widgets, new tabs; text/BBCode/translations | UI injection recipes and text guidance |
 | `brotato-mod-settings` | Options, a settings tab, persisted config | `config_schema` + `ModLoaderConfig`, ModOptions registration |
-| `brotato-test-and-publish` | Validation/building for one or every own mod, isolated target or all-mods test launches, content smoke and gameplay playtests, per-mod recipes, CSV import, packaged loop | `validate_mod`, `build_mod` (both with `--all`), `launch_test --smoke/--playtest` plus `--mod`/`--all-mods`, per-mod `.brotato-playtest.json`, `import_assets`, log reading, checklist |
-| `brotato-publish` | Publishing a built zip, updating a Workshop item, recording an item id, preview/tags/visibility, and per-mod publish bookkeeping | `publish_mod` (prepare/upload/record), headless GodotSteam upload, `.brotato-publish.json`, official-utility/branch fallback |
+| `brotato-test-and-publish` | Validation/building for one or every own mod, isolated target or all-mods test launches, content smoke, gameplay playtest, progress/challenge checks, fresh profiles, unrelated-mod scan isolation, per-mod recipes, CSV import, packaged loop | `validate_mod`, `build_mod` (both with `--all`), `launch_test --smoke/--playtest/--progress` plus `--mod`/`--all-mods`/`--fresh-profile`, per-mod `.brotato-playtest.json`, `import_assets`, log reading, checklist |
+| `brotato-publish` | Publishing a built zip, updating a Workshop item, preserving an existing title, recording an item id, scaffolding `WORKSHOP.md`, preview/tags/visibility, and per-mod publish bookkeeping | `publish_mod` (prepare/upload/record/page), headless GodotSteam upload, `.brotato-publish.json`, official-utility/branch fallback |
 | `brotato-modding-guide` | Orientation, "which skill?", "what next?" | Routes to the skill above |
 
 If one of these skills is not installed, install it with:
@@ -60,9 +61,9 @@ Encourage these established mods instead of re-implementing their job:
 1. **Workspace layout** — `brotato-workspace`: propose the standard layout and create it **only if the user agrees**; record the choice in `.brotato.json`.
 2. **Toolchain and recovered game** — `brotato-mod-setup`: run the bootstrap helper (Steam library search, verified pinned GodotSteam + GDRE into `.tools/`, `steam_data.json` + `steam_appid.txt` into `.game/`), recover `Brotato.pck` into `.game/`, verify F5.
 3. **Mod shell** — `brotato-mod-skeleton`: pick `<namespace>-<name>` (check both parts against `^[A-Za-z0-9_]{3,}$` *before* asking), create `manifest.json`, `mod_main.gd`, `extensions/`. In an existing workspace, `brotato-workspace`'s `mods new` also creates a minimal shell, per-mod playtest recipe, publish metadata, and changelog.
-4. **The actual feature** — one or more of content authoring, effects, script extension, UI, settings. Content registration is set-based (`ItemSetData` + `UpdateData`) and deferred from `_ready()`, never direct `ItemService` appends from `_init()`.
-5. **Test, then package** — `brotato-test-and-publish`: `validate_manifest` + `validate_mod`, `build_mod`, isolated `launch_test` (content `--smoke`; gameplay `--playtest` when custom runtime code is involved; `--mod` for one mod, `--all-mods` for integration), `import_assets` for CSV translation scans, packaged loop (zip in a subscribed Workshop folder).
-6. **Publish** — `brotato-publish`: `publish_mod` preflight, `--new --upload` for a first item or `--upload` to update, `--record` after an official-GUI upload; stores `workshop_id`, version/date, zip path, preview/visibility/tags in the mod's `.brotato-publish.json`. The headless uploader needs the workspace GodotSteam tool but no Steam branch switch; the official GUI is the fallback.
+4. **The actual feature** — one or more of content authoring, effects, script extension, UI, settings. Content registration is set-based (`ItemSetData` + `UpdateData`) and deferred from `_ready()`, never direct `ItemService` appends from `_init()`. For challenges, unlock rewards, starting kits, unique items, weapon classes, or stat effectiveness, use `brotato-progression`.
+5. **Test, then package** — `brotato-test-and-publish`: `validate_manifest` + `validate_mod`, `build_mod`, isolated `launch_test` (content `--smoke`; gameplay `--playtest` when custom runtime code is involved; `--progress --fresh-profile` for challenge/starting-kit chains; `--mod` for one mod, `--all-mods` for integration), `import_assets` for CSV translation scans, packaged loop (zip in a subscribed Workshop folder). Isolated target runs skip unrelated mods in the ModLoader editor options profile and restore it afterward.
+6. **Publish** — `brotato-publish`: `publish_mod` preflight, `--new --upload` for a first item or `--upload` to update, `--workshop-page` for the manual page-copy checklist, `--record` after an official-GUI upload; stores `workshop_id`, version/date, zip path, preview/visibility/tags in the mod's `.brotato-publish.json`. Existing Workshop titles are preserved on update. The headless uploader needs the workspace GodotSteam tool but no Steam branch switch; the official GUI is the fallback.
 
 **Porting an existing mod instead?** Start with `brotato-porting`: inventory the source mod, unbundle its dependencies, migrate its content registration and runtime APIs, then hand off to `brotato-test-and-publish` for content smoke, gameplay playtest, and packaging. `brotato-porting` covers old ContentLoader packs and packaged copies of modified dependencies.
 
@@ -80,16 +81,18 @@ Dependencies (e.g. ContentLoader) are handled by `brotato-workspace` (`deps add`
 | "Port my old mod to 1.2.0.6", "it broke after a game update", "replace ContentLoader with NewContentLoader" | `brotato-porting` |
 | "It crashes or logs errors only once a run starts", "summon/clone/projectile errors" | `brotato-test-and-publish` (gameplay `--playtest`) |
 | "Test only this mod", "test all my mods together", "playtest recipe" | `brotato-test-and-publish` (`--mod`, `--all-mods`, `.brotato-playtest.json`) |
+| "Test my challenges/unlocks", "verify starting gear", "fresh profile", "unrelated mods pollute my test logs" | `brotato-test-and-publish` (`--progress`, `--fresh-profile`, isolated target `--mod` scan isolation) + `brotato-progression` |
 | "Change how X behaves", "patch a function", "hook into…" | `brotato-script-extension` |
 | "Add a weapon / item / character", "my content doesn't appear" | `brotato-content-authoring` (set-based registration; prefers ContentLoader/NewContentLoader) + `brotato-effects` for the effects |
+| "Add a challenge/unlock", "starting items aren't granted", "unique item/tier/price", "weapon class/scaling", "damage effectiveness" | `brotato-progression` (with `brotato-content-authoring` for registration and `brotato-effects` for custom effect classes) |
 | "My character still looks like a potato" / character preview art | `brotato-content-authoring` (its character-visuals reference; player + character-panel extensions) |
 | "Add ModOptions", "why not use a known framework?" | `brotato-workspace` for the dependency + the owning skill (`brotato-mod-settings`, `brotato-content-authoring`) |
 | "What effect is available?", "custom item effect", "tooltip shows the wrong number" | `brotato-effects` |
 | "Add a tooltip / menu tab / HUD widget" | `brotato-ui-modding` |
 | "Add options / a settings tab / remember a setting" | `brotato-mod-settings` (use ModOptions; and `brotato-ui-modding` if it needs a custom page) |
 | "Use ContentLoader / a dependency mod / X requires Y" | `brotato-workspace` (`deps add`) plus `brotato-content-authoring` for the framework style |
-| "Zip / .import / validate references / content smoke or gameplay playtest / CSV import / test in the real game" | `brotato-test-and-publish` |
-| "Publish / update a Workshop item", "preview/tags/visibility", "record a workshop id", "official uploader/branch" | `brotato-publish` |
+| "Zip / .import / validate references / content smoke, progress or gameplay playtest / CSV import / test in the real game" | `brotato-test-and-publish` |
+| "Publish / update a Workshop item", "preserve my Workshop title", "preview/tags/visibility", "WORKSHOP.md", "record a workshop id", "official uploader/branch" | `brotato-publish` |
 | "It works in the editor but not when packaged" | `brotato-test-and-publish` (packaged loop) |
 | "Is Brotato Godot 4?" | `brotato-mod-setup` |
 
@@ -99,6 +102,11 @@ Dependencies (e.g. ContentLoader) are handled by `brotato-workspace` (`deps add`
 1. No workspace yet? `brotato-workspace` → `brotato-mod-setup` → `brotato-mod-skeleton`.
 2. `brotato-content-authoring` for the `.tres` chain and registration — use ContentLoader (`Darkly77-ContentLoader` + `Darkly77-Brotils`) or NewContentLoader (`Yoko-NewContentLoader`) once content is more than trivial, fetched with `brotato-workspace` `deps add`; `brotato-effects` for each effect; `brotato-ui-modding` if it needs new text/translation rows.
 3. `brotato-test-and-publish` to verify in the packaged loop.
+
+**Add a challenge, unlock reward, or starting kit**
+1. `brotato-progression` for ChallengeData/reward registration, character-win naming, automatic starting effects vs choice pools, and item/weapon conventions.
+2. `brotato-content-authoring` for the content-set registration around those resources; `brotato-effects` if a custom effect class is needed.
+3. `brotato-test-and-publish` — `launch_test --mod <ModId> --progress --fresh-profile`; verify the reward chain and `starting_inventory` (or use `--playtest` for runtime behavior).
 
 **Change an existing mechanic**
 1. `brotato-mod-skeleton` (if the mod shell does not exist).
@@ -115,8 +123,8 @@ Dependencies (e.g. ContentLoader) are handled by `brotato-workspace` (`deps add`
 
 **Publish a release**
 1. `brotato-test-and-publish` — build the zip and run the packaged loop.
-2. `brotato-publish` — `publish_mod <mod-folder>` preflight, then `--new --upload` (first time) or `--upload` (update). Use `.brotato-publish.json` for preview/tags/visibility and bookkeeping; `--record <id>` after an official-GUI upload.
-3. Keep dependencies/descriptions/screenshots on the Steam Workshop page; tag the source with `<ModId>@<version>`.
+2. `brotato-publish` — `publish_mod <mod-folder>` preflight, then `--new --upload` (first time) or `--upload` (update). Use `.brotato-publish.json` for preview/tags/visibility and bookkeeping; `--workshop-page` to scaffold `docs/mods/<ModId>/WORKSHOP.md`; `--record <id>` after an official-GUI upload. Existing Workshop titles are retained on update.
+3. Keep dependencies/descriptions/change notes/screenshots on the Steam Workshop page (or in `WORKSHOP.md` as copy); tag the source with `<ModId>@<version>`.
 
 **Port an existing mod**
 1. If there is no workspace/project yet, `brotato-workspace` → `brotato-mod-setup`.
@@ -139,9 +147,10 @@ Dependencies (e.g. ContentLoader) are handled by `brotato-workspace` (`deps add`
 - Workspace layout is opt-in and recorded in `.brotato.json`; own mods are under `mods-unpacked/`, dependencies under `.deps/` linked in, editor link `.game/mods-unpacked`.
 - Multiple mods share one workspace/repo: central `main`, longer work on `mod/<ModId>/<topic>`, release tags `<ModId>@<version>` matching the manifest version, per-mod changelogs at `docs/mods/<ModId>/CHANGELOG.md`, and per-mod recipes at `mods-unpacked/<ModId>/.brotato-playtest.json` (excluded from zips).
 - Always start a **fresh run** after changing the mod set. Test launches should use the isolated profile (`launch_test`); when launching manually use `DebugService → Disable Saving`. Use `--mod <ModId>` for the target plus its required closure, or `--all-mods` to load every workspace mod.
-- The content smoke (`launch_test --smoke`) checks registration/unlock state only. The gameplay playtest (`launch_test --playtest`) starts a real run and scans logs for runtime errors; use it for summons, clones, projectiles, animation tracks, and item triggers.
+- The content smoke (`launch_test --smoke`) checks registration/unlock state only. The gameplay playtest (`launch_test --playtest`) starts a real run and scans logs for runtime errors; use it for summons, clones, projectiles, animation tracks, and item triggers. The progress test (`launch_test --progress --fresh-profile`) completes configured challenges, checks reward unlocks, and reports/validates the automatic starting inventory.
+- Progress test details: character-win challenge ids are `chal_<character suffix>`; the engine derives them from `CharacterData.name` (not `my_id`). `CharacterData.starting_items`/`starting_weapons` are starting-choice pools; fixed automatic gear uses `starting_item`/`starting_weapon` effects with `storage_method = KEY_VALUE`. In isolated target mode the launcher temporarily disables unrelated mods in the ModLoader editor options profile and restores it; `--fresh-profile` clears only the isolated profile.
 - Never distribute the decompiled game or dependency mods.
-- Publishing metadata is per mod in `mods-unpacked/<ModId>/.brotato-publish.json`; it holds the Workshop id, preview, visibility, tags, and last version/date/zip. The official `GodotWorkshopUtility.exe` is GUI-only; `brotato-publish`'s headless uploader uses the workspace GodotSteam tool and does not need the Steam `modding` branch. Switch to `modding` only to install the official GUI utility if it is missing.
+- Publishing metadata is per mod in `mods-unpacked/<ModId>/.brotato-publish.json`; it holds the Workshop id, preview, visibility, tags, and last version/date/zip. `publish_mod --workshop-page` scaffolds `docs/mods/<ModId>/WORKSHOP.md` for the manual page copy. Existing Workshop titles are retained on update. The official `GodotWorkshopUtility.exe` is GUI-only; `brotato-publish`'s headless uploader uses the workspace GodotSteam tool and does not need the Steam `modding` branch. Switch to `modding` only to install the official GUI utility if it is missing.
 
 ## 7. How to answer
 

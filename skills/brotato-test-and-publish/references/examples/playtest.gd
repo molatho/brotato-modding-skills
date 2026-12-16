@@ -35,6 +35,7 @@ var weapon_ids := []
 var item_ids := []
 var wait_seconds := 0.75
 var run_seconds := 12
+var _starting_inventory := {"items": {}, "weapons": {}}
 
 
 func _ready() -> void:
@@ -101,6 +102,7 @@ func _run() -> void:
     for starting_weapon in character.starting_weapons:
         RunData.add_weapon(starting_weapon, 0, true)
     RunData.add_starting_items_and_weapons()
+    _starting_inventory = _count_inventory()
     for item in items:
         RunData.add_item(item, 0)
     for weapon in weapons:
@@ -110,7 +112,8 @@ func _run() -> void:
     ProgressData.increment_stat("run_started")
     ProgressData.save()
 
-    print("BROTATO_PLAYTEST starting run character=", character_id, " seconds=", run_seconds)
+    print("BROTATO_PLAYTEST starting run character=", character_id, " seconds=", run_seconds,
+        " starting_inventory=", _starting_inventory)
     var err = get_tree().change_scene(MenuData.game_scene)
     if err != OK:
         missing["scene:" + str(err)] = true
@@ -139,6 +142,25 @@ func _split_csv(value: String) -> Array:
     return out
 
 
+func _count_inventory() -> Dictionary:
+    var items := {}
+    var weapons := {}
+    var player_data = RunData.players_data[0]
+    for item in player_data.items:
+        if item == null or item is CharacterData:
+            continue
+        var item_id := str(item.my_id)
+        items[item_id] = int(items.get(item_id, 0)) + 1
+    for weapon in player_data.weapons:
+        if weapon == null:
+            continue
+        var weapon_id := str(weapon.weapon_id)
+        if weapon_id == "":
+            weapon_id = str(weapon.my_id)
+        weapons[weapon_id] = int(weapons.get(weapon_id, 0)) + 1
+    return {"items": items, "weapons": weapons}
+
+
 func _finish(ok: bool, missing: Dictionary) -> void:
     var result := {
         "mode": "playtest",
@@ -149,6 +171,7 @@ func _finish(ok: bool, missing: Dictionary) -> void:
         "item_ids": item_ids,
         "seconds": run_seconds,
         "missing": missing,
+        "starting_inventory": _starting_inventory,
     }
     print("BROTATO_PLAYTEST ok=", ok, " result=", result)
 

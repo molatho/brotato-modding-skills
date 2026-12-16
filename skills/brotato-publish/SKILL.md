@@ -1,6 +1,6 @@
 ---
 name: brotato-publish
-description: Publish a built Brotato mod to the Steam Workshop — validate the release zip and preview, manage per-mod publication metadata/bookkeeping, create or update Workshop items through a headless GodotSteam uploader, record item IDs, and handle the official GodotWorkshopUtility and Steam modding-branch fallback. Use after brotato-test-and-publish has built and tested a zip, when uploading a release, updating an existing Workshop item, recording a Workshop item ID, or checking publication readiness.
+description: Publish a built Brotato mod to the Steam Workshop — validate the release zip and preview, manage per-mod publication metadata/bookkeeping, create or update Workshop items through a headless GodotSteam uploader while preserving an existing Workshop title, scaffold a manual WORKSHOP.md page copy, record item IDs, and handle the official GodotWorkshopUtility and Steam modding-branch fallback. Use after brotato-test-and-publish has built and tested a zip, when uploading a release, updating an existing Workshop item, preparing the page description/change notes, recording a Workshop item ID, or checking publication readiness.
 ---
 
 # Brotato Publish
@@ -50,8 +50,22 @@ it, or let a successful `--upload`/`--record` create it. A typical file:
 - `last_published_*` — written after a successful helper upload; do not edit by hand unless you mean
   to.
 
-The title is always set to the mod id (the zip filename base), matching the official utility.
+The uploader sets the title to the mod id only for a new item or an empty existing title. For
+updates it queries the Workshop item and retains an existing title, including one the author set on
+the Steam page; if the query fails it skips the title write rather than risk overwriting it.
 Description, change notes, screenshots, and extra images stay managed on the Steam Workshop page.
+
+For the manual page copy, scaffold `docs/mods/<ModId>/WORKSHOP.md` with `--workshop-page`
+(`-WorkshopPage`/`-Page` in PowerShell, `--workshop-page`/`--page` in Bash). It is a copy checklist
+and is never overwritten or uploaded. It lists the helper-managed values and the manual fields:
+title note, description, required/optional dependencies, change notes, and screenshots.
+
+```bash
+python  scripts/publish_mod.py <mod-folder> --workshop-page
+powershell -ExecutionPolicy Bypass -File scripts/publish_mod.ps1 <mod-folder> -WorkshopPage
+bash    scripts/publish_mod.sh <mod-folder> --workshop-page
+```
+
 The metadata file is excluded from release zips because it starts with `.brotato-`.
 
 ### 2. Preflight (no side effects)
@@ -91,7 +105,8 @@ python  scripts/publish_mod.py <mod-folder> --workspace <workspace> --upload
 
 `--new` is refused when metadata already has a `workshop_id`; remove the id first to deliberately
 create a new item. `--workshop-id <id>` overrides the metadata id for this upload and is recorded on
-success.
+success. An existing Workshop title is preserved on update; the helper reports `title: existing
+Workshop title retained` when it skips the title write.
 
 ### 5. Record an id from a manual upload
 
@@ -123,10 +138,11 @@ afterwards. Details and source links: `references/workshop-publishing.md`.
 ## Limits and failure handling
 
 - The helper does not build the zip, manage Workshop dependencies/descriptions/screenshots, or
-  upload through SteamCMD.
-- The headless upload path is implemented against the GodotSteam 3.28 UGC API and the uploader's
-  Steam `check` action was verified; a real Workshop upload creates or changes a real item and is
-  not exercised by the suite. Always run the prepare mode and inspect the planned item first.
+  upload through SteamCMD. `WORKSHOP.md` is only a scaffold/checklist; the page fields are manual.
+- The headless upload path and existing-title query are implemented against the GodotSteam 3.28 UGC
+  API; the uploader's `check` action and a read-only UGC details query were verified. A real
+  Workshop upload creates or changes a real item and is not exercised by the suite. Always run the
+  prepare mode and inspect the planned item first.
 - If creation succeeds but the content update fails, the helper still records the new
   `workshop_id`; rerun with `--upload`.
 - If the result reports `needs_tos`, accept the Steam Workshop legal agreement in the Steam client

@@ -14,7 +14,7 @@ The layout this suite proposes (only when the user agrees) and records in `.brot
 | `.deps/` | Git clones of dependency mod repositories; each mod folder inside is linked into `mods-unpacked/` | no | `workspace deps add` / `deps sync` |
 | `.import/` | Staging: only the compiled import-cache files referenced by the mods' `.import` sidecars, for the zip root | no | `workspace stage-imports` |
 | `dist/` | Built mod zips | no | packaging |
-| `docs/` | Optional notes, design docs, and per-mod `docs/mods/<ModId>/CHANGELOG.md` | user's choice (commit per-mod changelogs) | the modder / `mods new` |
+| `docs/` | Optional notes, design docs, per-mod `docs/mods/<ModId>/CHANGELOG.md`, and `WORKSHOP.md` page copy | user's choice (commit per-mod changelogs/page copy) | the modder / `mods new` / `brotato-publish --workshop-page` |
 | `.brotato.json` | Layout marker + `deps` array of dependency repository URLs | yes | `workspace init`, `deps add`, or the agent for custom layouts |
 | `.gitignore` | Ignores `.game/`, `.tools/`, `.import/`, `dist/`, `.deps/` and the emitted dependency link names | yes | `workspace init` / `deps` |
 
@@ -99,7 +99,7 @@ bash    scripts/workspace.sh  init  <workspace> [--no-link]
 | `deps link` | (Re)create the dependency links from the repo clones already under `.deps/` (no network) |
 | `deps list` | Show the listed repositories (cloned or not) and the current dependency links |
 | `mods list` | Show real own mods (dependency links skipped): version, required/optional deps, missing required deps, playtest recipe state and id/folder mismatches |
-| `mods new <Namespace> <Name>` | Create a minimal own-mod shell: manifest, `mod_main.gd`, `.brotato-playtest.json`, and `docs/mods/<Id>/CHANGELOG.md` |
+| `mods new <Namespace> <Name>` | Create a minimal own-mod shell: manifest, `mod_main.gd`, `.brotato-playtest.json`, `.brotato-publish.json`, and `docs/mods/<Id>/CHANGELOG.md` |
 
 ## Dependencies
 

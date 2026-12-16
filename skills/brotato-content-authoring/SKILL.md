@@ -1,6 +1,6 @@
 ---
 name: brotato-content-authoring
-description: Add new Brotato content — items, weapons (per-tier .tres chains), characters, stats, sets — and register it into ItemService/ZoneService with set-based UpdateData registration, correct hashes, cache invalidation, and shop-pool rebuild. Also covers character body/preview artwork via player.gd and character_panel_ui.gd extensions. Use when adding a weapon, item, character or content pack to Brotato, when content does not appear in the shop, when the character still looks like the base potato, or when authoring a ContentLoader- or NewContentLoader-based content pack.
+description: Add new Brotato content — items, weapons (per-tier .tres chains), characters, stats, sets — and register it into ItemService/ZoneService with set-based UpdateData registration, correct hashes, cache invalidation, and shop-pool rebuild. Also covers character body/preview artwork via player.gd and character_panel_ui.gd extensions. Use when adding a weapon, item, character or content pack to Brotato, when content does not appear in the shop, when the character still looks like the base potato, or when authoring a ContentLoader- or NewContentLoader-based content pack. Use brotato-progression for challenges/unlocks, starting-kit choice vs automatic semantics, unique/tier metadata, weapon classes, and stat effectiveness.
 ---
 
 # Brotato Content Authoring
@@ -13,7 +13,9 @@ Add items, weapons, characters and other content to Brotato. Content is `Resourc
 - Content is authored but never appears in the shop or codex.
 - A content pack (many resources at once) is being built.
 
-For the effect side of a resource see `brotato-effects`. For the mod shell see `brotato-mod-skeleton`.
+For the effect side of a resource see `brotato-effects`. For progression semantics (challenges,
+starting kits, unique/tier metadata, weapon classes, stat effectiveness) see
+`brotato-progression`. For the mod shell see `brotato-mod-skeleton`.
 
 ## Prefer an established content framework (encouraged)
 
@@ -57,7 +59,7 @@ the texture, never the animated node scale), and local examples are in
 
 ### 2. Author the `.tres` chain
 
-An item is `ItemData` → `Array[Effect]` (+ optional `ItemAppearanceData`). A weapon is one `WeaponData` + `WeaponStats` + effect `.tres` per tier, linked by `upgrades_into`. A character adds starting weapons/items, banned lists and effects.
+An item is `ItemData` → `Array[Effect]` (+ optional `ItemAppearanceData`). A weapon is one `WeaponData` + `WeaponStats` + effect `.tres` per tier, linked by `upgrades_into`. A character adds banned lists and effects; its `starting_weapons`/`starting_items` arrays are **choice pools** for the starting screen, not automatic grants. For fixed automatic gear use `starting_item`/`starting_weapon` effects with `storage_method = KEY_VALUE` (see the `brotato-progression` skill).
 
 Minimum item:
 

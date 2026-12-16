@@ -1,4 +1,4 @@
-# Safe test launches, translation import, content smoke tests, and gameplay playtests
+# Safe test launches, translation import, content smoke tests, gameplay playtests, and progress tests
 
 All three helpers are in `scripts/` (Python canonical, PowerShell, Bash). Each accepts the same
 conceptual arguments; PowerShell uses `-Name` flags and the others use `--name` flags.
@@ -10,16 +10,19 @@ conceptual arguments; PowerShell uses `-Name` flags and the others use `--name` 
 ```bash
 python scripts/launch_test.py <workspace> [--project <project>] [--godot <exe>] \
     [--no-window] [--mod <ModId>] [--all-mods] [--smoke] [--smoke-out <json>] \
-    [--playtest] [--playtest-seconds SECONDS] [--playtest-out <json>] [--timeout SECONDS]
+    [--playtest] [--playtest-seconds SECONDS] [--playtest-out <json>] \
+    [--progress] [--progress-out <json>] [--fresh-profile] [--timeout SECONDS]
 
 powershell -ExecutionPolicy Bypass -File scripts/launch_test.ps1 <workspace> \
     [-Project <project>] [-Godot <exe>] [-NoWindow] [-Mod <ModId>] [-AllMods] \
     [-Smoke] [-SmokeOut <json>] [-Playtest] [-PlaytestSeconds SECONDS] \
-    [-PlaytestOut <json>] [-Timeout SECONDS]
+    [-PlaytestOut <json>] [-Progress] [-ProgressOut <json>] [-FreshProfile] \
+    [-Timeout SECONDS]
 
 bash scripts/launch_test.sh <workspace> [--project <project>] [--godot <exe>] \
     [--no-window] [--mod <ModId>] [--all-mods] [--smoke] [--smoke-out <json>] \
-    [--playtest] [--playtest-seconds SECONDS] [--playtest-out <json>] [--timeout SECONDS]
+    [--playtest] [--playtest-seconds SECONDS] [--playtest-out <json>] \
+    [--progress] [--progress-out <json>] [--fresh-profile] [--timeout SECONDS]
 ```
 
 What it does:
@@ -65,16 +68,28 @@ launch. ModLoader applies that isolated profile's `is_active` flags.
 - With neither flag, all mods are active. This matches the pre-multi-mod behavior.
 - The profile is rewritten on every launch, so a previous isolated run does not silently disable
   mods in the next run.
-- Inactive mods are not initialized, but ModLoader still reads every manifest. A missing required
-  dependency on an inactive mod can still appear as a `ModLoader:Dependency` error, so keep
-  workspace dependencies present (`brotato-workspace` `mods list` reports missing ones).
+- Inactive mods are not initialized. ModLoader normally still reads every mod's manifest/config
+  during setup, which can surface unrelated config errors (for example from Extatonion). In isolated
+  mode (`--mod` without `--all-mods`), `launch_test` now also temporarily writes the non-active mods
+  into the ModLoader **editor** options profile's `disabled_mods` list, so `_setup_mods()` skips
+  those folders entirely. The exact options file is backed up and restored after the process exits.
+  This is the supported "do not touch/move other mod folders" isolation path. If the options profile
+  is missing, the launcher warns and falls back to the user-profile-only isolation.
+- Do not run an isolated test concurrently with an editor session that uses the same recovered
+  project: the temporary `disabled_mods` edit is in that project's
+  `addons/mod_loader/options/profiles/editor.tres`. The launcher restores it on normal exit.
+- `--fresh-profile` (PowerShell `-FreshProfile`, Bash `--fresh-profile`) deletes only
+  `<workspace>/.tools/test-user/Brotato` before launch and recreates minimal settings. It never
+  touches the real `%APPDATA%/Brotato`/user profile. Use it with `--progress` when the challenge
+  chain must be tested from a clean save.
 
 `--mod` also directs test helpers to the target. The launcher sets
-`BROTATO_SMOKE_TEST_MOD=<ModId>` / `BROTATO_PLAYTEST_MOD=<ModId>`; the local helper examples check
-those variables and `queue_free()` when their own `mod_id` differs. That lets a single all-mods run
-execute only the target mod's helper.
+`BROTATO_SMOKE_TEST_MOD=<ModId>` / `BROTATO_PLAYTEST_MOD=<ModId>` /
+`BROTATO_PROGRESS_TEST_MOD=<ModId>`; the local helper examples check those variables and
+`queue_free()` when their own `mod_id` differs. That lets a single all-mods run execute only the
+target mod's helper.
 
-### Per-mod playtest recipe
+### Per-mod test recipe
 
 File: `mods-unpacked/<ModId>/.brotato-playtest.json`
 
@@ -83,22 +98,35 @@ File: `mods-unpacked/<ModId>/.brotato-playtest.json`
   "character": "character_my_character",
   "items": ["item_my_thing"],
   "weapons": ["weapon_my_weapon"],
-  "seconds": 12
+  "seconds": 12,
+  "challenges": ["chal_my_character"],
+  "expected_starting_items": ["item_start_a", "item_start_b"],
+  "expected_starting_weapons": []
 }
 ```
 
 - Required: `character` (non-empty string).
 - Optional: `items` and `weapons` (arrays of strings, default `[]`); `seconds` (integer >= 1,
   default 12).
+- Progress-only optional fields: `challenges` (array of challenge ids; empty/omitted derives
+  `chal_<character_id without the character_ prefix>`), `expected_starting_items`, and
+  `expected_starting_weapons` (arrays of ids; duplicates express counts). An omitted expected array
+  means "do not assert"; an explicit empty array means "assert none". The helper expects the
+  post-automatic-kit item/weapon multiset, not `character.starting_weapons` choices.
 - This file is developer metadata; `build_mod` excludes every `.brotato-*` file, and the manual
   build fallback says to leave it out.
 - With `--mod <ModId> --playtest`, the launcher reads it and supplies defaults through
   `BROTATO_PLAYTEST_CHARACTER`, `..._ITEMS`, `..._WEAPONS`, and `..._SECONDS`. Explicit environment
   variables for character/items/weapons win; `--playtest-seconds` wins for seconds.
-- A missing recipe prints a warning and leaves the playtest helper's own defaults/env active. An
-  invalid recipe is an error. Without `--mod`, no recipe is loaded.
+- With `--mod <ModId> --progress`, the launcher supplies `BROTATO_PROGRESS_TEST_CHARACTER`,
+  `..._CHALLENGES`, `..._EXPECTED_ITEMS`, and `..._EXPECTED_WEAPONS` the same way (explicit
+  inherited environment variables win). The progress helper does not add the recipe's `items` or
+  `weapons`; it tests challenge rewards and the automatic starting kit.
+- A missing recipe prints a warning and leaves the helper's own defaults/env active. An invalid
+  recipe is an error. Without `--mod`, no recipe is loaded.
 - The helper's item/weapon environment handling uses `OS.has_environment`, so an explicit empty
-  recipe array clears the helper's built-in defaults.
+  recipe array clears the helper's built-in defaults. Expected-starting arrays use an internal
+  non-empty sentinel when empty so PowerShell can still pass the "assert none" state.
 
 ## Translation CSV import
 
@@ -201,10 +229,14 @@ func _ready() -> void:
 
 - It waits 0.75 s for content registration, looks up the character/items/weapons, and fails cleanly
   (JSON `ok: false`, `missing` entries) if any configured id is missing.
-- It resets `RunData`, adds the character and its starting weapons/items, adds the configured
-  items/weapons, changes to `MenuData.game_scene`, then waits for `BROTATO_PLAYTEST_SECONDS` (the
-  launcher sets it from `--playtest-seconds`, the inherited environment, the target mod's recipe,
-  or the default 12).
+- It resets `RunData`, adds the character and **all** of its `starting_weapons` (a playtest
+  shortcut), adds the configured items/weapons, changes to `MenuData.game_scene`, then waits for
+  `BROTATO_PLAYTEST_SECONDS` (the launcher sets it from `--playtest-seconds`, the inherited
+  environment, the target mod's recipe, or the default 12).
+- After `RunData.add_starting_items_and_weapons()` and before adding the extra test items/weapons,
+  it records the resulting item/weapon counts in the result's `starting_inventory` field. That shows
+  whether automatic starting-item/weapon effects actually granted gear. It does not validate the
+  counts; use `--progress` with `expected_starting_*` for a strict starting-kit check.
 - It writes `BROTATO_PLAYTEST_OUT` (default
   `<workspace>/.tools/test-results/playtest.json`), prints a marker, and quits.
 - The launcher scans the current `godot.log` and `modloader.log` for runtime errors. It ignores the
@@ -243,7 +275,8 @@ a timeout exits 1. The result shape is:
   "weapon_ids": ["weapon_my_weapon_3"],
   "item_ids": ["item_my_thing"],
   "seconds": 12,
-  "missing": {}
+  "missing": {},
+  "starting_inventory": {"items": {"item_my_start": 4}, "weapons": {"weapon_my_weapon": 1}}
 }
 ```
 
@@ -251,6 +284,90 @@ A stress scenario is the point. For a summon/clone mod, configure the summoner c
 item or weapon that creates the clone. Running a base character proves the launcher works, not that
 the changed runtime paths work. `weapon_ids` can be a tier's `my_id` or a weapon family's
 `weapon_id`; the helper picks the first matching resource.
+
+## Progress test: challenges, rewards, and starting kits
+
+Use `references/examples/progress_test.gd` when the mod adds challenges, unlock rewards, or
+automatic starting gear. It is a separate helper; copy it next to `mod_main.gd` and add this hook:
+
+```gdscript
+func _ready() -> void:
+    if OS.get_environment("BROTATO_PROGRESS_TEST") == "1":
+        var progress = preload("res://mods-unpacked/MyName-CoolThing/progress_test.gd").new()
+        progress.mod_id = MOD_ID
+        progress.character_id = "character_my_character"
+        add_child(progress)
+```
+
+Run it with a clean isolated save:
+
+```bash
+python  scripts/launch_test.py <workspace> --mod <ModId> --progress --fresh-profile --no-window
+powershell -ExecutionPolicy Bypass -File scripts/launch_test.ps1 <workspace> -Mod <ModId> -Progress -FreshProfile -NoWindow
+bash    scripts/launch_test.sh <workspace> --mod <ModId> --progress --fresh-profile --no-window
+```
+
+What it does:
+
+- Waits for deferred content registration, then connects to `ChallengeService`.
+- Uses the recipe/helper character and challenge list. If no challenge ids are supplied, derives
+  `chal_<character suffix>` (for instance `character_my_hero` -> `chal_my_hero`). Missing challenge
+  data fails.
+- Calls `ChallengeService.complete_challenge(hash, false)` for each requested id. Passing `false`
+  prevents platform-achievement reporting; the isolated profile is still used. A challenge that was
+  already complete fails the run so a stale profile cannot produce a false chain pass; use
+  `--fresh-profile`.
+- Captures `challenge_completed` signals from cascaded completions (for example the Droid/Variant ->
+  Flesh and Steel case) and verifies those rewards too.
+- Checks the reward by `reward_type` and reward id against the matching `ProgressData.*_unlocked`
+  list (`ITEM`/`WEAPON`/`CHARACTER`/`ZONE`/`CONSUMABLE`/`UPGRADE`/`SYSTEM`); `DIFFICULTY` rewards and
+  null rewards are reported but not asserted.
+- Resets `RunData`, adds the character, and calls `RunData.add_starting_items_and_weapons()` without
+  adding `starting_weapons` choice-pool entries or recipe extras. It records item/weapon counts and
+  compares them to `expected_starting_items` / `expected_starting_weapons` when those recipe fields
+  are present. Duplicate ids express counts; an empty expected array asserts none.
+- Writes `BROTATO_PROGRESS_TEST_OUT` (default
+  `<workspace>/.tools/test-results/progress.json`), prints the result, and quits. The launcher scans
+  the logs like playtest mode and applies the same shutdown-noise filters.
+
+The result `ok` is false for a missing character/challenge, a challenge that was already complete, a
+reward that did not unlock, a cascaded reward failure, an inventory mismatch, or a missing result.
+The result shape includes:
+
+```json
+{
+  "mode": "progress",
+  "mod_id": "MyName-CoolThing",
+  "ok": true,
+  "character_id": "character_my_character",
+  "challenge_ids": ["chal_my_character"],
+  "challenges": [
+    {
+      "id": "chal_my_character",
+      "found": true,
+      "already_completed": false,
+      "completed": true,
+      "reward": {
+        "type": "ITEM",
+        "has_reward": true,
+        "id": "item_my_reward",
+        "checked": true,
+        "unlocked": true
+      }
+    }
+  ],
+  "starting_inventory": {"items": {"item_my_start": 4}, "weapons": {}},
+  "expected_starting_items": ["item_my_start", "item_my_start", "item_my_start", "item_my_start"],
+  "expected_starting_weapons": [],
+  "inventory_check": {"ok": true, "missing_items": {}, "extra_items": {}},
+  "missing": {}
+}
+```
+
+`expected_starting_*` is optional; when omitted, the inventory is printed but not asserted. The
+progress mode does not start a live wave; use `--playtest` for runtime behavior. It also does not
+verify a custom "one win completes extra challenges" extension; the vanilla reward-check path is
+one completed challenge to its reward.
 
 ## What this does not cover
 

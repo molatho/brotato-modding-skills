@@ -6,6 +6,7 @@ Usage:
                    [--mod MOD-ID] [--all-mods]
                    [--smoke] [--smoke-out FILE]
                    [--playtest] [--playtest-seconds SECONDS] [--playtest-out FILE]
+                   [--progress] [--progress-out FILE] [--fresh-profile]
                    [--timeout SECONDS]
 
 Isolation:
@@ -13,14 +14,18 @@ Isolation:
     (macOS) pointed at <workspace>/.tools/test-user, so the game's user://
     (saves, settings, logs, mod configs) is not the real profile. Settings for
     every known Steam user id are pre-created with fullscreen=false and volume
-    0.1 on all channels.
+    0.1 on all channels. --fresh-profile clears that isolated game-data folder
+    before launch and never touches the real profile.
 
 Mod selection:
     --mod MOD-ID writes an isolated ModLoader user profile enabling only that
     mod and its required dependency closure; --all-mods enables every mod in
     mods-unpacked/. When --mod is used, its per-mod .brotato-playtest.json
-    recipe supplies defaults for playtest character/items/weapons/seconds, and
-    the helper target variables only let that mod's smoke/playtest helper run.
+    recipe supplies defaults for playtest/progress fields, and the helper target
+    variables only let that mod's smoke/playtest/progress helper run. In
+    isolated target mode the non-active mod ids are also temporarily written to
+    the ModLoader editor options profile's disabled_mods list so their
+    manifests/configs are skipped; the original file is restored afterward.
     Without --mod all mods are active and no recipe is loaded.
 
 Smoke mode:
@@ -34,8 +39,17 @@ Playtest mode:
     references/examples/playtest.gd) starts a real run, lets it play, writes a
     JSON result, and quits. After the process exits the current godot.log and
     modloader.log are scanned for runtime errors (shutdown-only engine noise is
-    ignored). Without the helper or its hook this waits until the timeout and
-    fails.
+    ignored). The result reports the starting inventory. Without the helper or
+    its hook this waits until the timeout and fails.
+
+Progress mode:
+    Sets BROTATO_PROGRESS_TEST=1 and BROTATO_PROGRESS_TEST_OUT=<file>; the
+    progress helper (see references/examples/progress_test.gd) completes the
+    recipe/helper challenge ids with platform reporting disabled, verifies
+    their reward unlocks, and reports/validates the automatic starting
+    inventory. An already-completed challenge fails the run; use
+    --fresh-profile for a deterministic chain test. The logs are scanned like
+    playtest mode.
 
 Exit codes: 0 success, 1 validation/test failure, 2 usage/IO error.
 """
@@ -43,8 +57,10 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 SETTINGS_JSON = (
@@ -61,6 +77,13 @@ PLAYTEST_MOD_ENV = "BROTATO_PLAYTEST_MOD"
 PLAYTEST_CHARACTER_ENV = "BROTATO_PLAYTEST_CHARACTER"
 PLAYTEST_ITEMS_ENV = "BROTATO_PLAYTEST_ITEMS"
 PLAYTEST_WEAPONS_ENV = "BROTATO_PLAYTEST_WEAPONS"
+PROGRESS_ENV = "BROTATO_PROGRESS_TEST"
+PROGRESS_OUT_ENV = "BROTATO_PROGRESS_TEST_OUT"
+PROGRESS_MOD_ENV = "BROTATO_PROGRESS_TEST_MOD"
+PROGRESS_CHARACTER_ENV = "BROTATO_PROGRESS_TEST_CHARACTER"
+PROGRESS_CHALLENGES_ENV = "BROTATO_PROGRESS_TEST_CHALLENGES"
+PROGRESS_EXPECTED_ITEMS_ENV = "BROTATO_PROGRESS_TEST_EXPECTED_ITEMS"
+PROGRESS_EXPECTED_WEAPONS_ENV = "BROTATO_PROGRESS_TEST_EXPECTED_WEAPONS"
 PLAYTEST_DEFAULT_SECONDS = 12
 PLAYTEST_RECIPE_NAME = ".brotato-playtest.json"
 IGNORED_LOG_FRAGMENTS = (
@@ -68,6 +91,7 @@ IGNORED_LOG_FRAGMENTS = (
     "ObjectDB instances leaked at exit",
     "Resources still in use at exit",
     "There are still MemoryPool allocs in use at exit",
+    "CrashReporter: Failed to find engine logs",
 )
 
 
@@ -178,11 +202,70 @@ def find_godot(workspace, override):
     return None
 
 
-def write_test_profiles(test_user, platform_name):
+def game_user_dir(test_user, platform_name):
     if platform_name == "macos":
-        base = test_user / "Library" / "Application Support" / "Brotato"
-    else:
-        base = test_user / "Brotato"
+        return test_user / "Library" / "Application Support" / "Brotato"
+    return test_user / "Brotato"
+
+
+def reset_test_profile(test_user, platform_name):
+    target = game_user_dir(test_user, platform_name)
+    try:
+        if target.exists():
+            shutil.rmtree(target)
+    except OSError as exc:
+        return "cannot reset isolated profile %s: %s" % (target, exc)
+    return None
+
+
+@contextmanager
+def temporary_disabled_mods(project, disabled):
+    """Hide unrelated mods from ModLoader's metadata/config scan for one run.
+
+    The isolated user profile only controls is_active after ModLoader has already
+    loaded every manifest and config. The editor options profile's disabled_mods
+    list is what makes ModLoader skip setup entirely. Patch it for the child
+    process and restore the exact original bytes afterward.
+    """
+    if not disabled:
+        yield None
+        return
+    path = project / "addons" / "mod_loader" / "options" / "profiles" / "editor.tres"
+    if not path.is_file():
+        print("warn: ModLoader editor options profile not found; unrelated mods can still log during scan")
+        yield None
+        return
+    try:
+        original = path.read_bytes()
+        text = original.decode("utf-8-sig")
+    except (OSError, UnicodeError) as exc:
+        print("warn: cannot read ModLoader editor options profile: %s" % exc)
+        yield None
+        return
+    replacement = "disabled_mods = [ %s ]" % ", ".join(json.dumps(mod_id) for mod_id in sorted(disabled))
+    new_text, count = re.subn(r"(?m)^disabled_mods\s*=\s*\[[^\]]*\]", replacement, text, count=1)
+    if count != 1:
+        print("warn: disabled_mods line not found in ModLoader editor options profile; scan isolation may be incomplete")
+        yield None
+        return
+    try:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(new_text)
+    except OSError as exc:
+        print("warn: cannot patch ModLoader editor options profile: %s" % exc)
+        yield None
+        return
+    try:
+        yield path
+    finally:
+        try:
+            path.write_bytes(original)
+        except OSError as exc:
+            print("ERROR: cannot restore ModLoader editor options profile %s: %s" % (path, exc))
+
+
+def write_test_profiles(test_user, platform_name):
+    base = game_user_dir(test_user, platform_name)
     created = []
     for profile_id in profile_ids(platform_name):
         directory = base / profile_id
@@ -291,6 +374,25 @@ def load_playtest_recipe(path):
         return None, "%s \"items\" must be an array of strings" % path
     if not isinstance(weapons, list) or not all(isinstance(item, str) for item in weapons):
         return None, "%s \"weapons\" must be an array of strings" % path
+    challenges = data.get("challenges", [])
+    if not isinstance(challenges, list) or not all(isinstance(item, str) for item in challenges):
+        return None, "%s \"challenges\" must be an array of strings" % path
+
+    def optional_string_array(field):
+        if field not in data:
+            return None, None
+        value = data.get(field)
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            return None, "%s \"%s\" must be an array of strings" % (path, field)
+        return [item.strip() for item in value if item.strip()], None
+
+    expected_items, error = optional_string_array("expected_starting_items")
+    if error:
+        return None, error
+    expected_weapons, error = optional_string_array("expected_starting_weapons")
+    if error:
+        return None, error
+
     seconds = data.get("seconds", PLAYTEST_DEFAULT_SECONDS)
     if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds < 1:
         return None, "%s \"seconds\" must be an integer >= 1" % path
@@ -298,6 +400,9 @@ def load_playtest_recipe(path):
         "character": character.strip(),
         "items": [item.strip() for item in items if item.strip()],
         "weapons": [item.strip() for item in weapons if item.strip()],
+        "challenges": [item.strip() for item in challenges if item.strip()],
+        "expected_starting_items": expected_items,
+        "expected_starting_weapons": expected_weapons,
         "seconds": seconds,
     }, None
 
@@ -357,10 +462,13 @@ def main(argv=None):
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument("--smoke", action="store_true", help="enable BROTATO_SMOKE_TEST and expect a content result file")
     mode_group.add_argument("--playtest", action="store_true", help="enable BROTATO_PLAYTEST and expect a gameplay result plus clean logs")
+    mode_group.add_argument("--progress", action="store_true", help="enable BROTATO_PROGRESS_TEST and verify challenge rewards plus starting inventory")
     parser.add_argument("--smoke-out", default="", help="smoke result JSON path (default: <workspace>/.tools/test-results/smoke_test.json)")
     parser.add_argument("--playtest-seconds", type=int, default=None, help="gameplay run duration in seconds (default: recipe seconds, else 12)")
     parser.add_argument("--playtest-out", default="", help="playtest result JSON path (default: <workspace>/.tools/test-results/playtest.json)")
-    parser.add_argument("--timeout", type=int, default=0, help="kill after N seconds (smoke mode defaults to 60; playtest mode to seconds + 30)")
+    parser.add_argument("--progress-out", default="", help="progress result JSON path (default: <workspace>/.tools/test-results/progress.json)")
+    parser.add_argument("--fresh-profile", action="store_true", help="delete the isolated test profile's game data before launching (never the real profile)")
+    parser.add_argument("--timeout", type=int, default=0, help="kill after N seconds (smoke defaults to 60; progress to 60; playtest to seconds + 30)")
     args = parser.parse_args(argv)
 
     if args.playtest_seconds is not None and args.playtest_seconds < 1:
@@ -398,6 +506,12 @@ def main(argv=None):
 
     test_user = workspace / ".tools" / "test-user"
     test_user.mkdir(parents=True, exist_ok=True)
+    if args.fresh_profile:
+        reset_error = reset_test_profile(test_user, platform_name)
+        if reset_error:
+            print("ERROR: %s" % reset_error)
+            return 2
+        print("fresh profile: cleared %s" % game_user_dir(test_user, platform_name))
     profiles = write_test_profiles(test_user, platform_name)
 
     env = dict(os.environ)
@@ -423,6 +537,7 @@ def main(argv=None):
         active_mods = set(mod_index) if args.all_mods else closure
         env[SMOKE_MOD_ENV] = target
         env[PLAYTEST_MOD_ENV] = target
+        env[PROGRESS_MOD_ENV] = target
 
     profile_path = None
     if mod_index:
@@ -434,7 +549,7 @@ def main(argv=None):
     playtest_seconds = PLAYTEST_DEFAULT_SECONDS
     recipe = None
     recipe_path = None
-    if args.playtest:
+    if args.playtest or args.progress:
         if target:
             recipe_path = mod_index[target]["dir"] / PLAYTEST_RECIPE_NAME
             if recipe_path.is_file():
@@ -444,28 +559,42 @@ def main(argv=None):
                     return 1
             else:
                 print("warn: no playtest recipe at %s; using helper defaults/env" % recipe_path)
-        if args.playtest_seconds is not None:
-            playtest_seconds = args.playtest_seconds
-        else:
-            env_seconds = env.get(PLAYTEST_SECONDS_ENV, "")
-            if env_seconds:
-                try:
-                    playtest_seconds = int(env_seconds)
-                except ValueError:
-                    print("ERROR: BROTATO_PLAYTEST_SECONDS must be an integer")
-                    return 2
-                if playtest_seconds < 1:
-                    print("ERROR: BROTATO_PLAYTEST_SECONDS must be at least 1")
-                    return 2
-            elif recipe is not None:
-                playtest_seconds = recipe["seconds"]
-        if recipe is not None:
-            if PLAYTEST_CHARACTER_ENV not in env:
-                env[PLAYTEST_CHARACTER_ENV] = recipe["character"]
-            if PLAYTEST_ITEMS_ENV not in env:
-                env[PLAYTEST_ITEMS_ENV] = ",".join(recipe["items"])
-            if PLAYTEST_WEAPONS_ENV not in env:
-                env[PLAYTEST_WEAPONS_ENV] = ",".join(recipe["weapons"])
+        if args.playtest:
+            if args.playtest_seconds is not None:
+                playtest_seconds = args.playtest_seconds
+            else:
+                env_seconds = env.get(PLAYTEST_SECONDS_ENV, "")
+                if env_seconds:
+                    try:
+                        playtest_seconds = int(env_seconds)
+                    except ValueError:
+                        print("ERROR: BROTATO_PLAYTEST_SECONDS must be an integer")
+                        return 2
+                    if playtest_seconds < 1:
+                        print("ERROR: BROTATO_PLAYTEST_SECONDS must be at least 1")
+                        return 2
+                elif recipe is not None:
+                    playtest_seconds = recipe["seconds"]
+            if recipe is not None:
+                if PLAYTEST_CHARACTER_ENV not in env:
+                    env[PLAYTEST_CHARACTER_ENV] = recipe["character"]
+                if PLAYTEST_ITEMS_ENV not in env:
+                    env[PLAYTEST_ITEMS_ENV] = ",".join(recipe["items"])
+                if PLAYTEST_WEAPONS_ENV not in env:
+                    env[PLAYTEST_WEAPONS_ENV] = ",".join(recipe["weapons"])
+        if args.progress:
+            env[PROGRESS_ENV] = "1"
+            if recipe is not None:
+                if PROGRESS_CHARACTER_ENV not in env:
+                    env[PROGRESS_CHARACTER_ENV] = recipe["character"]
+                if PROGRESS_CHALLENGES_ENV not in env and recipe["challenges"]:
+                    env[PROGRESS_CHALLENGES_ENV] = ",".join(recipe["challenges"])
+                if PROGRESS_EXPECTED_ITEMS_ENV not in env and recipe["expected_starting_items"] is not None:
+                    expected_value = ",".join(recipe["expected_starting_items"]) or "__BROTATO_EMPTY__"
+                    env[PROGRESS_EXPECTED_ITEMS_ENV] = expected_value
+                if PROGRESS_EXPECTED_WEAPONS_ENV not in env and recipe["expected_starting_weapons"] is not None:
+                    expected_value = ",".join(recipe["expected_starting_weapons"]) or "__BROTATO_EMPTY__"
+                    env[PROGRESS_EXPECTED_WEAPONS_ENV] = expected_value
 
     result_path = None
     if args.smoke:
@@ -495,6 +624,18 @@ def main(argv=None):
         env[PLAYTEST_SECONDS_ENV] = str(playtest_seconds)
         if args.timeout == 0:
             args.timeout = playtest_seconds + 30
+    elif args.progress:
+        result_path = resolve_workspace_path(workspace, args.progress_out, Path(".tools") / "test-results" / "progress.json")
+        result_path.parent.mkdir(parents=True, exist_ok=True)
+        if result_path.exists():
+            try:
+                result_path.unlink()
+            except OSError as exc:
+                print("ERROR: cannot remove old progress result: %s" % exc)
+                return 2
+        env[PROGRESS_OUT_ENV] = str(result_path)
+        if args.timeout == 0:
+            args.timeout = 60
 
     command = [str(godot), "--path", str(project)]
     if args.no_window:
@@ -515,42 +656,50 @@ def main(argv=None):
     else:
         print("mods: none (no mods-unpacked/ manifest found)")
     if recipe is not None:
-        print("playtest recipe: %s" % recipe_path)
-        print("playtest seconds: %d" % playtest_seconds)
+        print("test recipe: %s" % recipe_path)
+        if args.playtest:
+            print("playtest seconds: %d" % playtest_seconds)
     if args.smoke:
         print("smoke result: %s" % result_path)
     elif args.playtest:
         print("playtest result: %s" % result_path)
+    elif args.progress:
+        print("progress result: %s" % result_path)
     if platform_name == "macos":
         print("logs: %s/Library/Application Support/Brotato/logs/" % test_user)
     else:
         print("logs: %s/Brotato/logs/" % test_user)
 
-    try:
-        process = subprocess.Popen(command, cwd=str(project), env=env)
-    except OSError as exc:
-        print("ERROR: cannot start Godot: %s" % exc)
-        return 2
+    disabled_mods = sorted(set(mod_index) - active_mods) if target and not args.all_mods else []
+    if disabled_mods:
+        print("modloader scan isolation: disabled %d unrelated mod(s) via editor options" % len(disabled_mods))
 
-    timed_out = False
-    try:
-        if args.timeout > 0:
-            try:
-                process.wait(timeout=args.timeout)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                process.terminate()
+    with temporary_disabled_mods(project, disabled_mods):
+        try:
+            process = subprocess.Popen(command, cwd=str(project), env=env)
+        except OSError as exc:
+            print("ERROR: cannot start Godot: %s" % exc)
+            return 2
+
+        timed_out = False
+        try:
+            if args.timeout > 0:
                 try:
-                    process.wait(timeout=10)
+                    process.wait(timeout=args.timeout)
                 except subprocess.TimeoutExpired:
-                    process.kill()
-                print("timeout: terminated the game after %s seconds" % args.timeout)
-        else:
-            process.wait()
-    except KeyboardInterrupt:
-        process.terminate()
-        print("interrupted")
-        return 130
+                    timed_out = True
+                    process.terminate()
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                    print("timeout: terminated the game after %s seconds" % args.timeout)
+            else:
+                process.wait()
+        except KeyboardInterrupt:
+            process.terminate()
+            print("interrupted")
+            return 130
 
     if args.smoke:
         if not result_path.is_file():
@@ -597,6 +746,40 @@ def main(argv=None):
             print("PLAYTEST FAIL: timed out")
         if result_ok and not timed_out and logs and not errors:
             print("PLAYTEST OK")
+            return 0
+        return 1
+
+    if args.progress:
+        result_ok = False
+        if not result_path.is_file():
+            print("PROGRESS FAIL: no result file written (timed_out=%s, exit=%s)" % (timed_out, process.returncode))
+        else:
+            try:
+                result = json.loads(result_path.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError) as exc:
+                print("PROGRESS FAIL: cannot read result: %s" % exc)
+            else:
+                print("PROGRESS: %s" % json.dumps(result, indent=2))
+                result_ok = result.get("ok") is True
+                if not result_ok:
+                    print("PROGRESS FAIL: result ok is not true")
+
+        logs, errors = scan_playtest_logs(test_user)
+        if logs:
+            print("PROGRESS logs: %s" % ", ".join(str(path) for path in logs))
+        else:
+            print("PROGRESS FAIL: no godot.log or modloader.log under %s" % test_user)
+        if errors:
+            print("PROGRESS LOG ERRORS (%d):" % len(errors))
+            for line in errors:
+                print("  " + line)
+        elif logs:
+            print("PROGRESS logs clean")
+
+        if timed_out:
+            print("PROGRESS FAIL: timed out")
+        if result_ok and not timed_out and logs and not errors:
+            print("PROGRESS OK")
             return 0
         return 1
 

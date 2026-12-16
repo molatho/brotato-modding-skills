@@ -33,8 +33,15 @@
 | Crash when continuing a run | — | Start a **fresh run** after changing the mod set. |
 | `--mod` rejected | `ERROR: unknown mod for --mod: …` | The target id is the folder name; list own mods with `brotato-workspace`'s `mods list`. |
 | Isolated test fails on dependencies | `ERROR: --mod … has missing required dependencies: …` | `deps sync` / `deps add` the required deps. Required deps are inside the target closure; optional deps are not loaded. |
-| Playtest uses the wrong scenario | launcher prints no `playtest recipe:` | Use `--mod <ModId> --playtest`; explicit `BROTATO_PLAYTEST_*` env vars override character/items/weapons and `--playtest-seconds` overrides `seconds`. |
-| All-mods target helper does not run | no `BROTATO_*_TEST` helper output | Add `--mod <ModId>`; helper examples check `BROTATO_SMOKE_TEST_MOD` / `BROTATO_PLAYTEST_MOD`. |
+| Playtest uses the wrong scenario | launcher prints no `test recipe:` | Use `--mod <ModId> --playtest`; explicit `BROTATO_PLAYTEST_*` env vars override character/items/weapons and `--playtest-seconds` overrides `seconds`. |
+| Unrelated mod config errors appear in an isolated target run | Extatonion/other mod config errors in `modloader.log` | Use `--mod <ModId>` without `--all-mods`. The launcher now temporarily adds the non-active mods to the ModLoader editor options profile's `disabled_mods` list, so they are skipped before manifest/config load. If it warns that the editor options profile is missing, restore/point the recovered project's ModLoader options; do not move other mod folders. Avoid concurrent editor sessions on that project. |
+| Progress test says a challenge was already complete | `already_completed: true` in `progress.json` | Run with `--fresh-profile` so the isolated save is cleared; it never clears the real profile. |
+| Challenge reward never appears | challenge found/completed but reward `unlocked` false | Ensure the reward resource is in the registered content set with the matching `reward_type`/id field, and the challenge is registered in both the item set and `ChallengeService`. See the `brotato-progression` skill. |
+| Starting items are offered as choices instead of granted | no error; inventory missing the item | `CharacterData.starting_items`/`starting_weapons` are starting-choice pools. Use a character `Effect` with `key=item/weapon id`, `custom_key=starting_item`/`starting_weapon`, `storage_method=KEY_VALUE`, `value=count`. See the `brotato-progression` skill. |
+| Starting inventory field missing from playtest result | old helper file | Re-copy `references/examples/playtest.gd`; current versions report `starting_inventory`. |
+| All-mods target helper does not run | no `BROTATO_*_TEST` helper output | Add `--mod <ModId>`; helper examples check `BROTATO_SMOKE_TEST_MOD` / `BROTATO_PLAYTEST_MOD` / `BROTATO_PROGRESS_TEST_MOD`. |
+| Progress test has no result | `PROGRESS FAIL: no result file written` | Add the `BROTATO_PROGRESS_TEST` hook and copy `references/examples/progress_test.gd`; verify the recipe's character/challenge ids. |
+| Progress test fails inventory | `inventory_check.ok: false` | Inspect `starting_inventory`, `expected_starting_*`, and missing/extra maps. Remember automatic effects grant gear; choice pools do not. |
 | Playtest fails on `init_effect_behaviors should only be called once` | assertion in `player.gd` | A script extension's `_ready()` called `._ready()`; remove the super call (the base `_ready` already runs). |
 | Content smoke passes, but a live run logs errors | `SCRIPT ERROR: …` or `ERROR: Invalid …` only after the run starts | Run `launch_test --playtest` with the custom character/items/weapons that reach the changed code; fix the runtime path and rerun both modes. |
 | Playtest has no result | `PLAYTEST FAIL: no result file written` | Add the `BROTATO_PLAYTEST` hook, or fix the configured character/item/weapon ids; the helper can also reject missing ids in its result. |
@@ -61,6 +68,6 @@
 ## Iterate quickly
 
 - **Editor loop**: F5 with unpacked `mods-unpacked/`; DebugService for injected items/weapons, starting wave/gold, instant waves, no enemies.
-- **Automated editor loop**: `launch_test` in an isolated profile, optionally `--smoke` for content and `--playtest` for a live run; `--mod <ModId>` tests the target plus required deps, `--all-mods` tests integration with every workspace mod; `import_assets` for CSV translation import.
+- **Automated editor loop**: `launch_test` in an isolated profile, optionally `--smoke` for content, `--progress` for challenge rewards/starting kits, and `--playtest` for a live run; `--mod <ModId>` tests the target plus required deps, `--all-mods` tests integration with every workspace mod; add `--fresh-profile` for a clean challenge-chain run; `import_assets` for CSV translation import.
 - **Packaged loop**: same zip into the subscribed workshop content folder, launch from Steam, read `modloader.log`.
 - Always check `modloader.log` for the extension install lines before assuming your code is not running.

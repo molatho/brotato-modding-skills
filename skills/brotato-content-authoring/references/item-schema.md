@@ -34,7 +34,7 @@ var is_locked := false
 
 | Field | Notes |
 |---|---|
-| `max_nb` | max copies; `-1` = unlimited |
+| `max_nb` | max copies; `-1` = unlimited, `1` = unique item, `0` = excluded from the unlocked offer pool |
 | `item_appearances` | `Array[ItemAppearanceData]` (optional cosmetic variants) |
 | `tags` | drives shop weighting/synergies — see below |
 | `minimum_difficulty` | 0-based danger level gate |
@@ -46,7 +46,9 @@ enum { DANGER_0 = -1, COMMON = 0, UNCOMMON = 1, RARE = 2, LEGENDARY = 3,
        DANGER_4 = 4, DANGER_5 = 5, NIGHTMARE = 6 }
 ```
 
-`tier` is 0-indexed: `tier = 0` is what players call "Tier 1".
+`tier` is 0-indexed: `tier = 0` is what players call "Tier 1" (the game displays no numeral for it);
+player-facing T2/T3/T4 are engine `tier = 1/2/3` and display II/III/IV. Set `max_nb = 1` for a unique
+item.
 
 ## Example — vanilla Acid
 
@@ -95,18 +97,25 @@ For plain stat modifiers no code is needed. For custom mechanics see the `brotat
 
 Stats: `stat_armor`, `stat_attack_speed`, `stat_crit_chance`, `stat_dodge`, `stat_elemental_damage`, `stat_engineering`, `stat_harvesting`, `stat_hp_regeneration`, `stat_lifesteal`, `stat_luck`, `stat_max_hp`, `stat_melee_damage`, `stat_percent_damage`, `stat_range`, `stat_ranged_damage`, `stat_speed`.
 
+The visible **Damage** stat's engine key is `stat_percent_damage`; `stat_damage` is a display/text
+key used by effect templating, not a primary stat id. `stat_melee_damage`, `stat_ranged_damage`, and
+`stat_elemental_damage` are separate damage-type stats.
+
 Misc: `economy`, `exploration`, `explosive`, `less_enemies`, `less_enemy_speed`, `more_enemies`, `pickup`, `saving`, `stand_still`, `xp_gain`.
 
 ## Shop-price bands (vanilla reference)
 
-| Tier (player language) | `tier` value | Min | Max |
-|---|---|---|---|
-| 1 | 0 | 8 | 30 |
-| 2 | 1 | 35 | 65 |
-| 3 | 2 | 50 | 100 |
-| 4 | 3 | 80 | 130 |
+| Tier (player language) | `tier` value | Typical `value` |
+|---|---|---|
+| 1 | 0 | 15–30 (median 20) |
+| 2 | 1 | 30–60 (median 45) |
+| 3 | 2 | 50–85 (median 70) |
+| 4 | 3 | 90–130 (median 100) |
 
-Pick a `value` inside the band for your tier or the shop will look mispriced.
+Pick a `value` inside the band for your tier or the shop will look mispriced. A few vanilla
+special/quest items are outliers (some have `value = 1`); `value` is the base price, before shop wave
+scaling and price effects. The `brotato-progression` skill repeats the band with the item/stat
+conventions in one reference.
 
 ## Checklist
 

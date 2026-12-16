@@ -5,16 +5,19 @@
 #   bash publish_mod.sh <mod-folder> [--workspace ROOT] [--zip ZIP]
 #                       [--preview IMAGE] [--visibility VALUE] [--tags CSV]
 #                       [--workshop-id ID] [--new] [--upload]
-#                       [--record ID] [--godot PATH] [--timeout SECONDS]
+#                       [--workshop-page] [--record ID] [--godot PATH] [--timeout SECONDS]
 #
 # Modes:
 #   (default)     validate and print the planned upload (no side effects)
 #   --upload      upload/update through a command-line GodotSteam uploader
+#   --workshop-page  scaffold docs/mods/<ModId>/WORKSHOP.md and exit
 #   --record ID   record an item id after an upload done elsewhere
 #
 # Bookkeeping is stored in <mod-folder>/.brotato-publish.json. The helper uses
 # the same Steam Workshop APIs as GodotWorkshopUtility.exe, but runs headless
 # through the pinned GodotSteam executable. Steam must be running and logged in.
+# Existing Workshop titles are preserved; the mod id is used only for new items
+# or an empty title.
 # Exit codes: 0 success, 1 validation/publish failure, 2 usage/IO error.
 
 set -u
@@ -28,11 +31,12 @@ usage() {
 Usage: bash publish_mod.sh <mod-folder> [--workspace ROOT] [--zip ZIP]
                            [--preview IMAGE] [--visibility public|friends|private|unlisted]
                            [--tags CSV] [--workshop-id ID] [--new] [--upload]
-                           [--record ID] [--godot PATH] [--timeout SECONDS]
+                           [--workshop-page] [--record ID] [--godot PATH] [--timeout SECONDS]
 
 Modes:
   (default)     validate and print the planned upload (no side effects)
   --upload      upload/update through Steam
+  --workshop-page  scaffold docs/mods/<ModId>/WORKSHOP.md and exit
   --record ID   record an existing Workshop item id and exit
 
 Bookkeeping: <mod-folder>/.brotato-publish.json
@@ -49,6 +53,7 @@ tags_arg=""
 workshop_id_arg=""
 new_flag=0
 upload_flag=0
+workshop_page_flag=0
 record_arg=""
 record_given=0
 godot_arg=""
@@ -74,6 +79,7 @@ while [ "$#" -gt 0 ]; do
         --workshop-id=*) workshop_id_arg="${1#*=}"; workshop_id_given=1; shift ;;
         --new) new_flag=1; shift ;;
         --upload) upload_flag=1; shift ;;
+        --workshop-page|--page) workshop_page_flag=1; shift ;;
         --record) [ "$#" -ge 2 ] || { echo "ERROR: --record needs an id"; exit 2; }; record_arg="$2"; record_given=1; shift 2 ;;
         --record=*) record_arg="${1#*=}"; record_given=1; shift ;;
         --godot) [ "$#" -ge 2 ] || { echo "ERROR: --godot needs a path"; exit 2; }; godot_arg="$2"; shift 2 ;;
@@ -380,16 +386,61 @@ parse_result() {
     RESULT_ID=""
     RESULT_CODE=""
     RESULT_TOS=0
+    RESULT_TITLE_PRESERVED=0
     RESULT_MESSAGE=""
     [ -f "$result_path" ] || return 1
     flat=$(tr -d '\r\n\t' < "$result_path" 2>/dev/null) || flat=""
     [ -n "$flat" ] || return 1
     if grep -qE '"ok"[[:space:]]*:[[:space:]]*true' "$result_path" 2>/dev/null; then RESULT_OK=1; fi
     if grep -qE '"needs_tos"[[:space:]]*:[[:space:]]*true' "$result_path" 2>/dev/null; then RESULT_TOS=1; fi
+    if grep -qE '"title_preserved"[[:space:]]*:[[:space:]]*true' "$result_path" 2>/dev/null; then RESULT_TITLE_PRESERVED=1; fi
     RESULT_ID=$(printf '%s' "$flat" | grep -o '"workshop_id"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/^[^:]*:[[:space:]]*"//; s/"$//')
     RESULT_CODE=$(printf '%s' "$flat" | grep -o '"result"[[:space:]]*:[[:space:]]*[0-9]*' | head -n 1 | sed 's/^[^:]*:[[:space:]]*//')
     RESULT_MESSAGE=$(printf '%s' "$flat" | grep -o '"message"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/^[^:]*:[[:space:]]*"//; s/"$//')
     return 0
+}
+
+write_workshop_page() {
+    local page="$1" dependencies="$2" optional_dependencies="$3" description="$4" tags_text="$5"
+    local workshop_text preview_text visibility_text
+    if [ -n "$META_WORKSHOP_ID" ]; then workshop_text="$META_WORKSHOP_ID"; else workshop_text="(not set)"; fi
+    if [ -n "$META_PREVIEW" ]; then preview_text="$META_PREVIEW"; else preview_text="(none)"; fi
+    if [ -n "$META_VISIBILITY" ]; then visibility_text="$META_VISIBILITY"; else visibility_text="(leave unchanged)"; fi
+    {
+        printf '# Workshop page - %s\n\n' "$MOD_ID"
+        printf '%s\n' 'This file is a local copy/checklist for the Steam Workshop page. publish_mod does not'
+        printf '%s\n' 'parse or upload it. Use it to keep the page description, change notes, and dependency'
+        printf '%s\n' 'list ready while the helper uploads the zip, preview, tags, visibility, and title.'
+        printf '\n%s\n\n' '## Helper-managed fields'
+        printf -- '- Workshop item: %s\n' "$workshop_text"
+        printf -- '- Preview: %s\n' "$preview_text"
+        printf -- '- Visibility: %s\n' "$visibility_text"
+        printf -- '- Tags: %s\n' "$tags_text"
+        printf -- '- Manifest version: %s\n\n' "$version"
+        printf '%s\n' 'The title is set to the mod id only when creating an item or when the Workshop title'
+        printf '%s\n\n' 'is empty. If a title already exists on the Workshop page, uploads retain it.'
+        printf '%s\n\n' '## Manual page fields'
+        printf '%s\n\n' '### Title'
+        printf 'Suggested title / mod id: %s\n\n' "$MOD_ID"
+        printf '%s\n\n' 'If you set a custom title on the Steam Workshop page, the helper preserves it.'
+        printf '%s\n\n' '### Description'
+        printf 'Manifest description: %s\n\n' "$description"
+        printf '%s\n\n' '<!-- Paste or write the Workshop page description here. -->'
+        printf '%s\n\n' '### Required dependencies'
+        printf 'Declared in manifest.json: %s\n' "$dependencies"
+        printf 'Optional dependencies: %s\n\n' "$optional_dependencies"
+        printf '%s\n\n' 'Dependencies are not bundled in the zip; list/subscribe them on the Steam Workshop page.'
+        printf '%s\n\n' '### Change notes'
+        printf '%s\n\n' '<!-- Paste the change notes for the next published update here. -->'
+        printf '%s\n\n' '### Screenshots and additional images'
+        printf '%s\n\n' '<!-- Add screenshots or extra images on the Workshop page. -->'
+        printf '%s\n\n' '## Upload checklist'
+        printf '%s\n' '- [ ] Description matches this copy'
+        printf '%s\n' '- [ ] Change notes written'
+        printf '%s\n' '- [ ] Required dependencies listed on the Workshop page'
+        printf '%s\n' '- [ ] Preview, tags, and visibility set in .brotato-publish.json'
+        printf '%s\n' '- [ ] Title checked; leave it blank/unchanged to let the helper use the mod id'
+    } > "$page"
 }
 
 run_uploader() {
@@ -474,6 +525,37 @@ if [ -z "$WORKSPACE" ] || [ ! -d "$WORKSPACE" ]; then
 fi
 METADATA_PATH="$MOD_DIR/$METADATA_FILE"
 load_metadata || exit 1
+
+if [ "$workshop_page_flag" -eq 1 ]; then
+    if [ "$upload_flag" -eq 1 ] || [ "$record_given" -eq 1 ] || [ "$new_flag" -eq 1 ] || [ "$workshop_id_given" -eq 1 ] || [ "$preview_given" -eq 1 ] || [ "$visibility_given" -eq 1 ] || [ "$tags_given" -eq 1 ]; then
+        echo "ERROR: --workshop-page cannot be combined with upload/record/new/workshop-id/preview/visibility/tags"
+        exit 2
+    fi
+    page_path="$WORKSPACE/docs/mods/$MOD_ID/WORKSHOP.md"
+    if [ -f "$page_path" ]; then
+        echo "workshop page exists: $page_path; not overwritten"
+        exit 0
+    fi
+    deps_json=$(printf '%s' "$manifest_flat" | grep -o '"dependencies":\[[^]]*\]' | head -n 1 || true)
+    dependencies=$(printf '%s' "$deps_json" | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' | tr '\n' ',' | sed 's/,$//' || true)
+    [ -n "$dependencies" ] || dependencies="(none)"
+    optional_json=$(printf '%s' "$manifest_flat" | grep -o '"optional_dependencies":\[[^]]*\]' | head -n 1 || true)
+    optional_dependencies=$(printf '%s' "$optional_json" | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' | tr '\n' ',' | sed 's/,$//' || true)
+    [ -n "$optional_dependencies" ] || optional_dependencies="(none)"
+    description=$(grep -o '"description"[[:space:]]*:[[:space:]]*"[^"]*"' "$MOD_DIR/manifest.json" | head -n 1 | sed 's/^"description"[[:space:]]*:[[:space:]]*"//; s/"$//' || true)
+    [ -n "$description" ] || description="(empty)"
+    tags_text="(none)"
+    if [ "${#META_TAG_ITEMS[@]}" -gt 0 ]; then
+        tags_text=$(IFS=','; printf '%s' "${META_TAG_ITEMS[*]}" | sed 's/,/, /g')
+    fi
+    mkdir -p "$(dirname "$page_path")" || { echo "ERROR: cannot create ${page_path}"; exit 2; }
+    if ! write_workshop_page "$page_path" "$dependencies" "$optional_dependencies" "$description" "$tags_text"; then
+        echo "ERROR: cannot write $page_path"
+        exit 2
+    fi
+    echo "created workshop page: $page_path"
+    exit 0
+fi
 
 if [ "$record_given" -eq 1 ]; then
     if [ "$upload_flag" -eq 1 ] || [ "$new_flag" -eq 1 ] || { [ "$workshop_id_given" -eq 1 ] && [ -n "$workshop_id_arg" ]; }; then
@@ -616,6 +698,7 @@ if [ "${#META_TAG_ITEMS[@]}" -gt 0 ]; then
 else
     echo "tags: (leave unchanged)"
 fi
+echo "title: $MOD_ID (sets only a new/empty title; existing Workshop title retained)"
 if [ -f "$METADATA_PATH" ]; then echo "metadata: $METADATA_PATH (present)"; else echo "metadata: $METADATA_PATH (will be created on success)"; fi
 echo "tool: $GODOT_PATH"
 if [ "$upload_flag" -eq 0 ]; then
@@ -632,6 +715,9 @@ parse_result "$STAGE/result.json" || { echo "ERROR: cannot read uploader result"
 if ! RESULT_ID=$(normalize_id "$RESULT_ID"); then RESULT_ID=""; fi
 if [ "$RESULT_OK" -eq 1 ]; then ok_text="True"; else ok_text="False"; fi
 echo "steam result: ok=$ok_text result=$RESULT_CODE message=$RESULT_MESSAGE"
+if [ "$RESULT_TITLE_PRESERVED" -eq 1 ]; then
+    echo "title: existing Workshop title retained"
+fi
 if [ "$RESULT_TOS" -eq 1 ]; then
     echo "Steam requires the Workshop legal agreement. Accept it in Steam, then rerun."
 fi

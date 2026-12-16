@@ -3,7 +3,8 @@
 The files in this directory are conveniences. If you or the user do not want to execute code from
 this repository, use these steps instead. They cover every helper in this directory:
 `validate_manifest`, `validate_mod`, `build_mod`, `launch_test` (including its content-smoke,
-gameplay-playtest, multi-mod selection, and per-mod recipe behavior), and `import_assets`.
+gameplay-playtest, progress/challenge, fresh-profile, multi-mod selection, scan-isolation, and
+per-mod recipe behavior), and `import_assets`.
 
 Run commands from the workspace root; use the platform-appropriate form. `--project` in the
 Python/Bash examples means the recovered Godot project folder (usually `.game/`), and
@@ -134,8 +135,19 @@ Continue after a failure and treat any nonzero child result as failure. The scri
      `manifest.json` `dependencies` array. The launch scripts do this automatically.
    - The directory list must include every mod folder, including inactive ones; omitting one from
      the profile makes ModLoader merge it back in as active.
-   - To target one mod's helper, set `BROTATO_SMOKE_TEST_MOD` or `BROTATO_PLAYTEST_MOD` to its id;
-     the helper examples skip when their `mod_id` differs. Without it, every active helper may run.
+   - To target one mod's helper, set `BROTATO_SMOKE_TEST_MOD`, `BROTATO_PLAYTEST_MOD`, or
+     `BROTATO_PROGRESS_TEST_MOD` to its id; the helper examples skip when their `mod_id` differs.
+     Without it, every active helper may run.
+   - For an isolated target run (not all-mods), you can also suppress unrelated manifests/configs by
+     adding every non-active mod id to the temporary `disabled_mods` array in the recovered
+     project's `addons/mod_loader/options/profiles/editor.tres` for the duration of the launch,
+     then restoring the original file. This is what `launch_test` does; it avoids moving or disabling
+     your mod folders. Do not do this concurrently with an editor session. When the options profile
+     is missing, fall back to the user-profile-only isolation and expect unrelated-mod config logs.
+   - For a fresh isolated profile, delete `<isolated>/Brotato` (macOS:
+     `<isolated>/Library/Application Support/Brotato`) before recreating settings and profiles. Never
+     delete or modify the real user-data directory. Use this for deterministic challenge-chain
+     tests.
 
 5. Launch the GodotSteam editor executable from the project working directory with the user-data
    environment variable pointed at `<isolated>`. Restore the environment for your own shell after
@@ -196,7 +208,28 @@ Continue after a failure and treat any nonzero child result as failure. The scri
    isolated log directory for lines starting with `SCRIPT ERROR:`, `Parse Error:`, `ERROR:`,
    `FATAL`, and for modloader error-level lines. Ignore shutdown-only
    `Condition "_first != nullptr"` and engine cleanup lines. Without the helper hook the game waits
-   for the timeout and no result file is written.
+   for the timeout and no result file is written. The result now includes `starting_inventory`
+   (item/weapon counts after the automatic kit, before extra test gear); use it to check that
+   automatic starting effects granted the expected gear.
+9. For a progress/challenge check, copy `references/examples/progress_test.gd` next to
+   `mod_main.gd` and add the `BROTATO_PROGRESS_TEST` hook. Read `.brotato-playtest.json`'s optional
+   `challenges`, `expected_starting_items`, and `expected_starting_weapons` arrays (plus
+   `character`). Set:
+   - `BROTATO_PROGRESS_TEST=1` and `BROTATO_PROGRESS_TEST_OUT=<json file>`;
+   - `BROTATO_PROGRESS_TEST_CHARACTER` from the recipe/character;
+   - `BROTATO_PROGRESS_TEST_CHALLENGES` from the recipe if non-empty; otherwise the helper derives
+     `chal_<character id without character_>`;
+   - `BROTATO_PROGRESS_TEST_EXPECTED_ITEMS` and `..._EXPECTED_WEAPONS` from the recipe; use the
+     literal `__BROTATO_EMPTY__` when an explicit empty array means "assert none" (or if your shell
+     can pass an empty environment value, the helper also treats that as empty);
+   - `BROTATO_PROGRESS_TEST_MOD=<ModId>` for a targeted helper.
+
+   For a deterministic chain test, clear the isolated profile's game data first as described above,
+   launch, and require `"ok": true`. Inspect `challenges` (completion, `already_completed`, reward
+   type/id/unlocked) and `starting_inventory` (items/weapons and missing/extra counts). The helper
+   uses `ChallengeService.complete_challenge(hash, false)`, verifies reward ids against the matching
+   `ProgressData.*_unlocked` lists, and reports cascaded challenge completions. It does not start a
+   live wave; use the playtest for runtime behavior.
 
 ## `import_assets`
 

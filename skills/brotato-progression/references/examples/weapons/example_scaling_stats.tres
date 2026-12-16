@@ -1,0 +1,8 @@
+; Adapted from the vanilla Rail Gun Tier I stats (rail_gun_1_stats.tres).
+[gd_resource type="Resource" load_steps=2 format=2]
+
+[ext_resource path="res://weapons/weapon_stats/weapon_stats.gd" type="Script" id=1]
+
+[resource]
+script = ExtResource( 1 )
+scaling_stats = [ [ "stat_ranged_damage", 0.8 ], [ "stat_dodge", 0.3 ] ]

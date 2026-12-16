@@ -34,7 +34,7 @@ manual step-by-step instructions in `scripts/README.md` instead of the workspace
 │   │   └── .brotato-publish.json   # per-mod Workshop bookkeeping (committed, not zipped)
 │   └── <DepModId>           # dependencies: junction/symlink to .deps/... (gitignored)
 ├── dist/                    # built mod zips (generated)
-└── docs/                    # optional; docs/mods/<ModId>/CHANGELOG.md per mod (commit)
+└── docs/                    # optional; docs/mods/<ModId>/CHANGELOG.md + WORKSHOP.md per mod (commit)
 ```
 
 Why each piece exists:
@@ -133,7 +133,10 @@ The conventions that keep releases independent:
 - Per-mod playtest recipe: `mods-unpacked/<ModId>/.brotato-playtest.json` (excluded from zips).
 - Per-mod publish metadata: `mods-unpacked/<ModId>/.brotato-publish.json` (excluded from zips; maintained by `brotato-publish`).
 - Test with `brotato-test-and-publish`'s `launch_test --mod <ModId>` for isolated target tests or
-  add `--all-mods` to load all workspace mods; see that skill for the recipe fields.
+  add `--all-mods` to load all workspace mods; `--progress --fresh-profile` checks challenge
+  rewards/starting kits from a clean isolated save. Isolated target runs temporarily hide unrelated
+  mods from ModLoader's editor-options scan and restore the profile afterward; see that skill for
+  the recipe fields.
 - Shared code should be its own local mod dependency, not a hidden shared folder.
 
 Full workflow and release checklist: `references/multi-mod.md`.

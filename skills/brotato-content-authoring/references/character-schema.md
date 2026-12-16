@@ -11,10 +11,29 @@ banned_items = [ ]
 banned_upgrades = [ ]
 banned_meca_stats = [ ]
 banned_consumables = [ ]
-starting_weapons = [ <WeaponData>, … ]
-starting_items = [ <ItemData>, … ]
+starting_weapons = [ <WeaponData>, … ]   # STARTING-CHOICE pool, not auto-granted
+starting_items = [ <ItemData>, … ]       # STARTING-CHOICE pool, not auto-granted
 required_item_set = ""        # "" = base game; otherwise an UpdateData id
 ```
+
+### Starting gear: choice pools vs automatic grants
+
+`starting_weapons` and `starting_items` are **choice pools** shown on the starting-equipment screen;
+only entries in `ProgressData.weapons_unlocked` / `items_unlocked` are offered. They do not grant
+gear automatically.
+
+For fixed automatic starting gear, add an `Effect` to the character's `effects` with:
+
+```text
+key = "<item_id or weapon_id>"
+custom_key = "starting_item"       # or "starting_weapon"
+storage_method = 1                 # KEY_VALUE
+value = 1                          # count
+```
+
+`RunData.add_starting_items_and_weapons()` consumes those pairs after the starting screen. A locked
+item in a choice pool is filtered out of the screen; automatic effects bypass that pool. Full
+details and local examples: the `brotato-progression` skill.
 
 Plus the inherited fields, notably `effects` (a character's stat bonuses/penalties and mechanics are `Effect` resources) and `item_appearances` (eyes/mouth/robe **overlay** sprites; the base body is the potato texture — see `references/character-visuals.md`).
 
@@ -51,14 +70,14 @@ banned_items = [ ]
 banned_upgrades = [ ]
 banned_meca_stats = [ ]
 banned_consumables = [ ]
-starting_weapons = [ <wrench_data.tres>, <knife_data.tres>, … ]   # a large pool; one is chosen at run start
+starting_weapons = [ <wrench_data.tres>, <knife_data.tres>, … ]   # choice pool; the player picks on the start screen
 starting_items = [ ]
 required_item_set = ""
 ```
 
 ## Design notes
 
-- **Starting weapons are a pool**: the game picks from `starting_weapons` at run start (Apprentice lists ~29). Include 4+ to give variety; a single entry gives a fixed start.
+- **Starting weapons/items are choice pools**: the starting-equipment screen offers the unlocked entries; the player picks (Apprentice lists ~29 weapons). Include 4+ to give variety; a single entry gives a fixed choice, not an automatic grant. Automatic gear needs `starting_item`/`starting_weapon` effects with `storage_method = KEY_VALUE` (see the `brotato-progression` skill).
 - **Effects** are plain `Effect` resources; a plain stat modifier needs no code. Custom mechanics use `Effect` subclasses (see the `brotato-effects` skill).
 
 ### Vanilla balance extremes (design against these)
@@ -72,7 +91,7 @@ A `convert_stat`-style effect (e.g. "+2 HP regeneration per −1% speed") must t
 ## Traps
 
 - **`unlocked_by_default = false` means the character is invisible until unlocked by a challenge.** This is the most common "my character doesn't appear" cause. Set `true` while developing.
-- `name` is a translation key; add the `CHARACTER_<NAME>` row.
+- `name` is a translation key; add the `CHARACTER_<NAME>` row. The engine's win-challenge detection derives `chal_<suffix>` from this name key (not `my_id`); see the `brotato-progression` skill before adding a win challenge.
 - Register the character and invalidate the character cache (`references/registration.md`).
 - `item_appearances` may be empty, but that leaves the base potato body visible in the run and the preview; `icon` only changes UI icons. Use `references/character-visuals.md` for body replacement and scaling.
 - A custom body needs both the player and character-panel extensions; remember to restore the default preview texture when switching characters.

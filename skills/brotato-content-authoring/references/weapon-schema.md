@@ -90,7 +90,8 @@ export(int) var speed_percent_modifier := 0
 export(bool) var can_shoot_without_target := false
 ```
 
-- `scaling_stats` is `Array[Array]` of `[stat_key_string, multiplier]`.
+- `sets` is an `Array[ItemSetData]`. Assign existing base-game class resources rather than recreating them: `res://items/sets/primitive/primitive_set_data.tres`, `blunt/blunt_set_data.tres`, `precise/precise_set_data.tres`, `blade`, `elemental` (`fire/fire_set_data.tres`), `explosive`, `gun`, `heavy`, `medical`, `medieval`, `musical`, `naval`, `support`, `tool`, `unarmed`, `ethereal`, `legendary`. A weapon may belong to several classes, and every tier should keep the same class set. See the `brotato-progression` skill for the full table.
+- `scaling_stats` is `Array[Array]` of `[stat_key_string, multiplier]`. It is not limited to damage stats: base-game weapons scale off dodge (Rail Gun), engineering, luck, harvesting, max HP, armor, range, attack speed (including negative weights), curse, and evolution. Crit chance is also a valid engine stat key for scaling; verify the weapon tooltip and runtime damage. See the `brotato-progression` skill.
 - Melee/ranged divergence: `weapons/weapon_stats/melee_weapon_stats.gd`, `ranged_weapon_stats.gd`; behaviour lives in `WeaponShootingBehavior` subclasses under `weapons/shooting_behaviors/`.
 - `increase_projectile_speed_with_range` is used by flamethrower-style weapons (search `weapon_service.gd`).
 

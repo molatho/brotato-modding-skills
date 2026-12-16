@@ -6,6 +6,7 @@
 #                       [--mod MOD-ID] [--all-mods]
 #                       [--smoke] [--smoke-out FILE]
 #                       [--playtest] [--playtest-seconds SECONDS] [--playtest-out FILE]
+#                       [--progress] [--progress-out FILE] [--fresh-profile]
 #                       [--timeout SECONDS]
 #
 # Isolation: the child process gets XDG_DATA_HOME (Linux) or HOME (macOS)
@@ -26,9 +27,27 @@
 # writes a JSON result, and quits. The current godot.log and modloader.log are
 # then scanned for runtime errors (shutdown-only engine noise is ignored).
 #
+# Progress mode: sets BROTATO_PROGRESS_TEST=1 and BROTATO_PROGRESS_TEST_OUT=<file>;
+# the progress helper completes configured win challenges, checks reward unlocks,
+# and reports the run-start inventory. --fresh-profile clears the isolated test
+# profile before launch (never the real profile). With --mod, unrelated mods are
+# also added to the active ModLoader editor options profile's disabled_mods list
+# for the duration of the run, so their manifests/configs are not scanned.
+#
 # Exit codes: 0 success, 1 validation/test failure, 2 usage/IO error.
 
 set -u
+
+modloader_options_path=""
+modloader_options_backup=""
+restore_modloader_options() {
+    if [ -n "$modloader_options_backup" ] && [ -f "$modloader_options_backup" ]; then
+        cp "$modloader_options_backup" "$modloader_options_path" 2>/dev/null || true
+        rm -f "$modloader_options_backup"
+        modloader_options_backup=""
+    fi
+}
+trap 'restore_modloader_options' EXIT
 
 workspace="."
 project=""
@@ -42,6 +61,9 @@ playtest=0
 playtest_seconds=""
 playtest_seconds_set=0
 playtest_out=""
+progress=0
+progress_out=""
+fresh_profile=0
 timeout=0
 
 usage() {
@@ -50,6 +72,7 @@ Usage: bash launch_test.sh [workspace] [--project DIR] [--godot PATH] [--no-wind
                            [--mod MOD-ID] [--all-mods]
                            [--smoke] [--smoke-out FILE]
                            [--playtest] [--playtest-seconds SECONDS] [--playtest-out FILE]
+                           [--progress] [--progress-out FILE] [--fresh-profile]
                            [--timeout SECONDS]
 
 Launches the recovered project in an isolated test profile.
@@ -61,9 +84,9 @@ scan_log_errors() {
     local log="$1" matches=""
     [ -f "$log" ] || return 0
     if [ "$(basename "$log")" = "modloader.log" ]; then
-        matches=$(grep -E '(^|[[:space:]])(ERROR|FATAL)([[:space:]:]|$)' "$log" 2>/dev/null | grep -vE 'Condition "_first != nullptr" is true\.|ObjectDB instances leaked at exit|Resources still in use at exit|There are still MemoryPool allocs in use at exit' || true)
+        matches=$(grep -E '(^|[[:space:]])(ERROR|FATAL)([[:space:]:]|$)' "$log" 2>/dev/null | grep -vE 'Condition "_first != nullptr" is true\.|ObjectDB instances leaked at exit|Resources still in use at exit|There are still MemoryPool allocs in use at exit|CrashReporter: Failed to find engine logs' || true)
     else
-        matches=$(grep -E '^(SCRIPT ERROR:|Parse Error:|ERROR:|FATAL)' "$log" 2>/dev/null | grep -vE 'Condition "_first != nullptr" is true\.|ObjectDB instances leaked at exit|Resources still in use at exit|There are still MemoryPool allocs in use at exit' || true)
+        matches=$(grep -E '^(SCRIPT ERROR:|Parse Error:|ERROR:|FATAL)' "$log" 2>/dev/null | grep -vE 'Condition "_first != nullptr" is true\.|ObjectDB instances leaked at exit|Resources still in use at exit|There are still MemoryPool allocs in use at exit|CrashReporter: Failed to find engine logs' || true)
     fi
     if [ -n "$matches" ]; then
         while IFS= read -r line; do
@@ -130,6 +153,11 @@ load_recipe() {
     recipe_items=""
     recipe_weapons=""
     recipe_seconds=""
+    recipe_challenges=""
+    recipe_expected_items=""
+    recipe_expected_weapons=""
+    recipe_expected_items_set=0
+    recipe_expected_weapons_set=0
     if command -v python3 >/dev/null 2>&1; then
         local out
         if ! out=$(python3 - "$path" <<'PY'
@@ -149,7 +177,9 @@ character = data.get("character")
 if not isinstance(character, str) or not character.strip():
     print("ERROR: invalid playtest recipe: %s needs a non-empty string \"character\"" % path, file=sys.stderr)
     sys.exit(1)
-def string_array(field):
+def string_array(field, optional=False):
+    if optional and field not in data:
+        return None
     value = data.get(field, [])
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         print("ERROR: invalid playtest recipe: %s \"%s\" must be an array of strings" % (path, field), file=sys.stderr)
@@ -157,6 +187,9 @@ def string_array(field):
     return [item.strip() for item in value if item.strip()]
 items = string_array("items")
 weapons = string_array("weapons")
+challenges = string_array("challenges") or []
+expected_items = string_array("expected_starting_items", True)
+expected_weapons = string_array("expected_starting_weapons", True)
 seconds = data.get("seconds", 12)
 if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds < 1:
     print("ERROR: invalid playtest recipe: %s \"seconds\" must be an integer >= 1" % path, file=sys.stderr)
@@ -165,6 +198,11 @@ print(character.strip())
 print(",".join(items))
 print(",".join(weapons))
 print(seconds)
+print(",".join(challenges))
+print(",".join(expected_items or []))
+print(",".join(expected_weapons or []))
+print("1" if expected_items is not None else "0")
+print("1" if expected_weapons is not None else "0")
 PY
         ); then
             return 1
@@ -173,6 +211,11 @@ PY
         recipe_items=$(printf '%s\n' "$out" | sed -n '2p')
         recipe_weapons=$(printf '%s\n' "$out" | sed -n '3p')
         recipe_seconds=$(printf '%s\n' "$out" | sed -n '4p')
+        recipe_challenges=$(printf '%s\n' "$out" | sed -n '5p')
+        recipe_expected_items=$(printf '%s\n' "$out" | sed -n '6p')
+        recipe_expected_weapons=$(printf '%s\n' "$out" | sed -n '7p')
+        recipe_expected_items_set=$(printf '%s\n' "$out" | sed -n '8p')
+        recipe_expected_weapons_set=$(printf '%s\n' "$out" | sed -n '9p')
         return 0
     fi
     local flat
@@ -199,6 +242,29 @@ PY
             return 1
         fi
         recipe_weapons=$(printf '%s' "$flat" | grep -o '"weapons":\[[^]]*\]' | head -n 1 | sed 's/^"weapons":\[//; s/\]$//' | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' | tr '\n' ',' | sed 's/,$//')
+    fi
+    if printf '%s' "$flat" | grep -q '"challenges":'; then
+        if ! printf '%s' "$flat" | grep -q '"challenges":\['; then
+            echo "ERROR: invalid playtest recipe: $path \"challenges\" must be an array of strings"
+            return 1
+        fi
+        recipe_challenges=$(printf '%s' "$flat" | grep -o '"challenges":\[[^]]*\]' | head -n 1 | sed 's/^"challenges":\[//; s/\]$//' | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' | tr '\n' ',' | sed 's/,$//')
+    fi
+    if printf '%s' "$flat" | grep -q '"expected_starting_items":'; then
+        if ! printf '%s' "$flat" | grep -q '"expected_starting_items":\['; then
+            echo "ERROR: invalid playtest recipe: $path \"expected_starting_items\" must be an array of strings"
+            return 1
+        fi
+        recipe_expected_items=$(printf '%s' "$flat" | grep -o '"expected_starting_items":\[[^]]*\]' | head -n 1 | sed 's/^"expected_starting_items":\[//; s/\]$//' | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' | tr '\n' ',' | sed 's/,$//')
+        recipe_expected_items_set=1
+    fi
+    if printf '%s' "$flat" | grep -q '"expected_starting_weapons":'; then
+        if ! printf '%s' "$flat" | grep -q '"expected_starting_weapons":\['; then
+            echo "ERROR: invalid playtest recipe: $path \"expected_starting_weapons\" must be an array of strings"
+            return 1
+        fi
+        recipe_expected_weapons=$(printf '%s' "$flat" | grep -o '"expected_starting_weapons":\[[^]]*\]' | head -n 1 | sed 's/^"expected_starting_weapons":\[//; s/\]$//' | grep -o '"[^"]*"' | sed 's/^"//; s/"$//' | tr '\n' ',' | sed 's/,$//')
+        recipe_expected_weapons_set=1
     fi
     if printf '%s' "$flat" | grep -q '"seconds":'; then
         recipe_seconds=$(printf '%s' "$flat" | grep -o '"seconds":[0-9][0-9]*' | head -n 1 | sed 's/.*://')
@@ -230,6 +296,10 @@ while [ "$#" -gt 0 ]; do
         --playtest-seconds=*) playtest_seconds="${1#*=}"; playtest_seconds_set=1; shift ;;
         --playtest-out) [ "$#" -ge 2 ] || { echo "ERROR: --playtest-out needs a file"; exit 2; }; playtest_out="$2"; shift 2 ;;
         --playtest-out=*) playtest_out="${1#*=}"; shift ;;
+        --progress) progress=1; shift ;;
+        --progress-out) [ "$#" -ge 2 ] || { echo "ERROR: --progress-out needs a file"; exit 2; }; progress_out="$2"; shift 2 ;;
+        --progress-out=*) progress_out="${1#*=}"; shift ;;
+        --fresh-profile) fresh_profile=1; shift ;;
         --timeout) [ "$#" -ge 2 ] || { echo "ERROR: --timeout needs seconds"; exit 2; }; timeout="$2"; shift 2 ;;
         --timeout=*) timeout="${1#*=}"; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -245,8 +315,9 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-if [ "$smoke" -eq 1 ] && [ "$playtest" -eq 1 ]; then
-    echo "ERROR: --smoke and --playtest are mutually exclusive"
+mode_count=$((smoke + playtest + progress))
+if [ "$mode_count" -gt 1 ]; then
+    echo "ERROR: --smoke, --playtest, and --progress are mutually exclusive"
     exit 2
 fi
 if [ "$playtest_seconds_set" -eq 1 ]; then
@@ -348,6 +419,11 @@ else
     test_user_base="$test_user/Brotato"
 fi
 
+if [ "$fresh_profile" -eq 1 ]; then
+    rm -rf "$test_user_base"
+    echo "fresh profile: cleared $test_user_base"
+fi
+
 profiles=""
 for id in "${profile_ids[@]}"; do
     dir="$test_user_base/$id"
@@ -411,6 +487,15 @@ if [ -n "$target_mod" ]; then
     fi
 fi
 
+disabled_mods=()
+if [ -n "$target_mod" ] && [ "$all_mods" -eq 0 ]; then
+    for id in "${mod_ids[@]}"; do
+        if ! contains_value "$id" "${active_mods[@]}"; then
+            disabled_mods+=("$id")
+        fi
+    done
+fi
+
 profile_path=""
 if [ "${#mod_ids[@]}" -gt 0 ]; then
     profile_path="$test_user_base/mod_user_profiles.json"
@@ -439,7 +524,7 @@ recipe_character=""
 recipe_items=""
 recipe_weapons=""
 recipe_seconds=""
-if [ "$playtest" -eq 1 ]; then
+if [ "$playtest" -eq 1 ] || [ "$progress" -eq 1 ]; then
     if [ -n "$target_mod" ]; then
         recipe_idx=$(mod_index_of "$target_mod")
         recipe_path="${mod_dirs[$recipe_idx]}/.brotato-playtest.json"
@@ -452,21 +537,23 @@ if [ "$playtest" -eq 1 ]; then
             echo "warn: no playtest recipe at $recipe_path; using helper defaults/env"
         fi
     fi
-    if [ "$playtest_seconds_set" -eq 1 ]; then
-        :
-    elif [ -n "${BROTATO_PLAYTEST_SECONDS-}" ]; then
-        case "${BROTATO_PLAYTEST_SECONDS}" in
-            ''|*[!0-9]*) echo "ERROR: BROTATO_PLAYTEST_SECONDS must be an integer >= 1"; exit 2 ;;
-        esac
-        if [ "$BROTATO_PLAYTEST_SECONDS" -lt 1 ]; then
-            echo "ERROR: BROTATO_PLAYTEST_SECONDS must be an integer >= 1"
-            exit 2
+    if [ "$playtest" -eq 1 ]; then
+        if [ "$playtest_seconds_set" -eq 1 ]; then
+            :
+        elif [ -n "${BROTATO_PLAYTEST_SECONDS-}" ]; then
+            case "${BROTATO_PLAYTEST_SECONDS}" in
+                ''|*[!0-9]*) echo "ERROR: BROTATO_PLAYTEST_SECONDS must be an integer >= 1"; exit 2 ;;
+            esac
+            if [ "$BROTATO_PLAYTEST_SECONDS" -lt 1 ]; then
+                echo "ERROR: BROTATO_PLAYTEST_SECONDS must be an integer >= 1"
+                exit 2
+            fi
+            playtest_seconds="$BROTATO_PLAYTEST_SECONDS"
+        elif [ "$recipe_loaded" -eq 1 ]; then
+            playtest_seconds="$recipe_seconds"
+        else
+            playtest_seconds=12
         fi
-        playtest_seconds="$BROTATO_PLAYTEST_SECONDS"
-    elif [ "$recipe_loaded" -eq 1 ]; then
-        playtest_seconds="$recipe_seconds"
-    else
-        playtest_seconds=12
     fi
 fi
 
@@ -499,6 +586,20 @@ elif [ "$playtest" -eq 1 ]; then
     if [ "$timeout" -eq 0 ]; then
         timeout=$((playtest_seconds + 30))
     fi
+elif [ "$progress" -eq 1 ]; then
+    if [ -z "$progress_out" ]; then
+        result_path="$workspace/.tools/test-results/progress.json"
+    else
+        case "$progress_out" in
+            /*) result_path="$progress_out" ;;
+            *) result_path="$workspace/$progress_out" ;;
+        esac
+    fi
+    mkdir -p "$(dirname "$result_path")" || exit 2
+    rm -f "$result_path"
+    if [ "$timeout" -eq 0 ]; then
+        timeout=60
+    fi
 fi
 
 echo "project: $project"
@@ -521,17 +622,24 @@ if [ "${#mod_ids[@]}" -gt 0 ]; then
     fi
     echo "active mods: $active_text"
     echo "mod profile: $profile_path"
+    if [ "${#disabled_mods[@]}" -gt 0 ]; then
+        echo "modloader scan isolation: disabled ${#disabled_mods[@]} unrelated mod(s) via editor options"
+    fi
 else
     echo "mods: none (no mods-unpacked/ manifest found)"
 fi
 if [ "$recipe_loaded" -eq 1 ]; then
-    echo "playtest recipe: $recipe_path"
-    echo "playtest seconds: $playtest_seconds"
+    echo "test recipe: $recipe_path"
+    if [ "$playtest" -eq 1 ]; then
+        echo "playtest seconds: $playtest_seconds"
+    fi
 fi
 if [ "$smoke" -eq 1 ]; then
     echo "smoke result: $result_path"
 elif [ "$playtest" -eq 1 ]; then
     echo "playtest result: $result_path"
+elif [ "$progress" -eq 1 ]; then
+    echo "progress result: $result_path"
 fi
 echo "logs: $test_user_base/logs/"
 
@@ -552,6 +660,9 @@ if [ -n "$target_mod" ]; then
     if [ "$playtest" -eq 1 ]; then
         isolate_env+=("BROTATO_PLAYTEST_MOD=$target_mod")
     fi
+    if [ "$progress" -eq 1 ]; then
+        isolate_env+=("BROTATO_PROGRESS_TEST_MOD=$target_mod")
+    fi
 fi
 if [ "$smoke" -eq 1 ]; then
     isolate_env+=(BROTATO_SMOKE_TEST=1 "BROTATO_SMOKE_TEST_OUT=$result_path")
@@ -567,6 +678,55 @@ elif [ "$playtest" -eq 1 ]; then
         if [ -z "${BROTATO_PLAYTEST_WEAPONS+x}" ]; then
             isolate_env+=("BROTATO_PLAYTEST_WEAPONS=$recipe_weapons")
         fi
+    fi
+elif [ "$progress" -eq 1 ]; then
+    isolate_env+=(BROTATO_PROGRESS_TEST=1 "BROTATO_PROGRESS_TEST_OUT=$result_path")
+    if [ "$recipe_loaded" -eq 1 ]; then
+        if [ -z "${BROTATO_PROGRESS_TEST_CHARACTER+x}" ]; then
+            isolate_env+=("BROTATO_PROGRESS_TEST_CHARACTER=$recipe_character")
+        fi
+        if [ -z "${BROTATO_PROGRESS_TEST_CHALLENGES+x}" ] && [ -n "$recipe_challenges" ]; then
+            isolate_env+=("BROTATO_PROGRESS_TEST_CHALLENGES=$recipe_challenges")
+        fi
+        if [ -z "${BROTATO_PROGRESS_TEST_EXPECTED_ITEMS+x}" ] && [ "$recipe_expected_items_set" -eq 1 ]; then
+            expected_values="$recipe_expected_items"
+            [ -n "$expected_values" ] || expected_values="__BROTATO_EMPTY__"
+            isolate_env+=("BROTATO_PROGRESS_TEST_EXPECTED_ITEMS=$expected_values")
+        fi
+        if [ -z "${BROTATO_PROGRESS_TEST_EXPECTED_WEAPONS+x}" ] && [ "$recipe_expected_weapons_set" -eq 1 ]; then
+            expected_values="$recipe_expected_weapons"
+            [ -n "$expected_values" ] || expected_values="__BROTATO_EMPTY__"
+            isolate_env+=("BROTATO_PROGRESS_TEST_EXPECTED_WEAPONS=$expected_values")
+        fi
+    fi
+fi
+
+if [ "${#disabled_mods[@]}" -gt 0 ]; then
+    modloader_options_path="$project/addons/mod_loader/options/profiles/editor.tres"
+    if [ -f "$modloader_options_path" ]; then
+        modloader_options_backup="$test_user/modloader-editor-options.bak"
+        if cp "$modloader_options_path" "$modloader_options_backup"; then
+            disabled_text=""
+            for id in "${disabled_mods[@]}"; do
+                if [ -n "$disabled_text" ]; then
+                    disabled_text="$disabled_text, "
+                fi
+                disabled_text="$disabled_text\"$id\""
+            done
+            tmp_options=$(mktemp "$test_user/modloader-editor-options.XXXXXX") || exit 2
+            if sed "s|^disabled_mods[[:space:]]*=.*\$|disabled_mods = [ $disabled_text ]|" "$modloader_options_path" > "$tmp_options" && mv "$tmp_options" "$modloader_options_path"; then
+                :
+            else
+                rm -f "$tmp_options"
+                echo "ERROR: cannot patch ModLoader editor options profile"
+                exit 2
+            fi
+        else
+            modloader_options_backup=""
+            echo "warn: cannot back up ModLoader editor options profile; scan isolation may be incomplete"
+        fi
+    else
+        echo "warn: ModLoader editor options profile not found; unrelated mods can still log during scan"
     fi
 fi
 
@@ -590,6 +750,7 @@ while kill -0 "$pid" 2>/dev/null; do
 done
 wait "$pid"
 exit_code=$?
+restore_modloader_options
 if [ "$timed_out" -eq 1 ] && [ "$timeout" -gt 0 ]; then
     echo "timeout: terminated the game after $timeout seconds"
 fi
@@ -675,6 +836,63 @@ PY
     fi
     if [ "$result_ok" = "true" ] && [ "$timed_out" -eq 0 ] && [ "${#log_files[@]}" -gt 0 ] && [ -z "$errors" ]; then
         echo "PLAYTEST OK"
+        exit 0
+    fi
+    exit 1
+fi
+
+if [ "$progress" -eq 1 ]; then
+    result_ok="false"
+    if [ ! -f "$result_path" ]; then
+        echo "PROGRESS FAIL: no result file written (timed_out=$timed_out, exit=$exit_code)"
+    else
+        echo "PROGRESS:"
+        cat "$result_path"
+        echo
+        if command -v python3 >/dev/null 2>&1; then
+            result_ok=$(python3 - "$result_path" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8-sig") as f:
+        data = json.load(f)
+    print("true" if data.get("ok") is True else "false")
+except Exception:
+    print("false")
+PY
+)
+        elif grep -qE '"ok"[[:space:]]*:[[:space:]]*true' "$result_path"; then
+            result_ok="true"
+        fi
+        if [ "$result_ok" != "true" ]; then
+            echo "PROGRESS FAIL: result ok is not true"
+        fi
+    fi
+
+    log_dir="$test_user_base/logs"
+    log_files=()
+    for name in godot.log modloader.log; do
+        if [ -f "$log_dir/$name" ]; then
+            log_files+=("$log_dir/$name")
+        fi
+    done
+    if [ "${#log_files[@]}" -gt 0 ]; then
+        echo "PROGRESS logs: ${log_files[*]}"
+    else
+        echo "PROGRESS FAIL: no godot.log or modloader.log under $log_dir"
+    fi
+    errors=$(for log in "${log_files[@]}"; do scan_log_errors "$log"; done)
+    if [ -n "$errors" ]; then
+        count=$(printf '%s\n' "$errors" | grep -c '^')
+        echo "PROGRESS LOG ERRORS ($count):"
+        printf '%s\n' "$errors" | sed 's/^/  /'
+    elif [ "${#log_files[@]}" -gt 0 ]; then
+        echo "PROGRESS logs clean"
+    fi
+    if [ "$timed_out" -ne 0 ]; then
+        echo "PROGRESS FAIL: timed out"
+    fi
+    if [ "$result_ok" = "true" ] && [ "$timed_out" -eq 0 ] && [ "${#log_files[@]}" -gt 0 ] && [ -z "$errors" ]; then
+        echo "PROGRESS OK"
         exit 0
     fi
     exit 1

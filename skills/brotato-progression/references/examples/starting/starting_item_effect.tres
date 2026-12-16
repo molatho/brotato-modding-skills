@@ -1,0 +1,15 @@
+; Adapted from the vanilla Farmer starting-item grant (farmer_effect_start_with_garden.tres).
+; Character effects use KEY_VALUE so RunData.add_starting_items_and_weapons() can read [id, count].
+[gd_resource type="Resource" load_steps=2 format=2]
+
+[ext_resource path="res://items/global/effect.gd" type="Script" id=1]
+
+[resource]
+script = ExtResource( 1 )
+key = "item_garden"
+text_key = "effect_starting_item"
+value = 1
+custom_key = "starting_item"
+storage_method = 1
+effect_sign = 3
+custom_args = [  ]

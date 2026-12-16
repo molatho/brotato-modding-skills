@@ -5,11 +5,12 @@ Usage:
     python publish_mod.py <mod-folder> [--workspace ROOT] [--zip ZIP]
                            [--preview IMAGE] [--visibility VALUE] [--tags CSV]
                            [--workshop-id ID] [--new] [--upload]
-                           [--record ID] [--godot PATH] [--timeout SECONDS]
+                           [--workshop-page] [--record ID] [--godot PATH] [--timeout SECONDS]
 
 Modes:
     (default)          validate and print the planned upload (no side effects)
     --upload           upload/update through a command-line GodotSteam uploader
+    --workshop-page    scaffold docs/mods/<ModId>/WORKSHOP.md and exit
     --record ID        record an item id after an upload done elsewhere
 
 Per-mod bookkeeping is stored in <mod-folder>/.brotato-publish.json. Paths in
@@ -19,7 +20,9 @@ published version/date/zip after a successful upload.
 
 The official GodotWorkshopUtility.exe is a GUI application; the automated path
 uses the same Steam Workshop APIs from a local GodotSteam scene. Steam must be
-running and logged in. No Steam credentials are read or stored.
+running and logged in. No Steam credentials are read or stored. The uploader
+queries an existing item's title and preserves it; the mod id is used only for
+new items or an empty title.
 
 Exit codes: 0 success, 1 validation/publish failure, 2 usage/IO error.
 """
@@ -127,6 +130,84 @@ def write_metadata(path: Path, metadata: dict) -> bool:
         print("ERROR: cannot write %s: %s" % (path, exc))
         return False
     return True
+
+
+def workshop_page_text(manifest: dict, mod_id: str, version: str, metadata: dict) -> str:
+    def string_list(key):
+        value = manifest.get(key, [])
+        if not isinstance(value, list):
+            return []
+        return [item for item in value if isinstance(item, str) and item.strip()]
+
+    def display_list(values):
+        return ", ".join(values) if values else "(none)"
+
+    workshop_id = metadata.get("workshop_id", "")
+    preview = metadata.get("preview", "")
+    visibility = metadata.get("visibility", "")
+    tags = metadata.get("tags", [])
+    if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+        tags = []
+    description = manifest.get("description", "")
+    dependencies = string_list("dependencies")
+    optional_dependencies = string_list("optional_dependencies")
+    lines = [
+        "# Workshop page - %s" % mod_id,
+        "",
+        "This file is a local copy/checklist for the Steam Workshop page. `publish_mod` does not",
+        "parse or upload it. Use it to keep the page description, change notes, and dependency",
+        "list ready while the helper uploads the zip, preview, tags, visibility, and title.",
+        "",
+        "## Helper-managed fields",
+        "",
+        "- Workshop item: %s" % (workshop_id or "(not set)"),
+        "- Preview: %s" % (preview or "(none)"),
+        "- Visibility: %s" % (visibility or "(leave unchanged)"),
+        "- Tags: %s" % display_list(tags),
+        "- Manifest version: %s" % version,
+        "",
+        "The title is set to the mod id only when creating an item or when the Workshop title",
+        "is empty. If a title already exists on the Workshop page, uploads retain it.",
+        "",
+        "## Manual page fields",
+        "",
+        "### Title",
+        "",
+        "Suggested title / mod id: `%s`" % mod_id,
+        "",
+        "If you set a custom title on the Steam Workshop page, the helper preserves it.",
+        "",
+        "### Description",
+        "",
+        "Manifest description: %s" % (description or "(empty)"),
+        "",
+        "<!-- Paste or write the Workshop page description here. -->",
+        "",
+        "### Required dependencies",
+        "",
+        "Declared in manifest.json: %s" % display_list(dependencies),
+        "Optional dependencies: %s" % display_list(optional_dependencies),
+        "",
+        "Dependencies are not bundled in the zip; list/subscribe them on the Steam Workshop page.",
+        "",
+        "### Change notes",
+        "",
+        "<!-- Paste the change notes for the next published update here. -->",
+        "",
+        "### Screenshots and additional images",
+        "",
+        "<!-- Add screenshots or extra images on the Workshop page. -->",
+        "",
+        "## Upload checklist",
+        "",
+        "- [ ] Description matches this copy",
+        "- [ ] Change notes written",
+        "- [ ] Required dependencies listed on the Workshop page",
+        "- [ ] Preview, tags, and visibility set in `.brotato-publish.json`",
+        "- [ ] Title checked; leave it blank/unchanged to let the helper use the mod id",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 def normalize_id(value) -> str:
@@ -263,6 +344,7 @@ def main(argv=None) -> int:
     parser.add_argument("--new", action="store_true", help="create a new Workshop item (for --upload; previews in prepare mode)")
     parser.add_argument("--upload", action="store_true", help="upload/update through Steam")
     parser.add_argument("--record", default=None, metavar="ID", help="record an existing Workshop item id and exit")
+    parser.add_argument("--workshop-page", "--page", dest="workshop_page", action="store_true", help="scaffold docs/mods/<ModId>/WORKSHOP.md and exit; never overwrites an existing page file")
     parser.add_argument("--godot", default="", help="GodotSteam editor executable")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="uploader timeout in seconds (default 120)")
     args = parser.parse_args(argv)
@@ -289,6 +371,25 @@ def main(argv=None) -> int:
     metadata = load_metadata(metadata_path)
     if metadata is None:
         return 1
+
+    if args.workshop_page:
+        if (args.upload or args.record is not None or args.new or args.workshop_id
+                or args.preview is not None or args.visibility is not None or args.tags is not None):
+            print("ERROR: --workshop-page cannot be combined with upload/record/new/workshop-id/preview/visibility/tags")
+            return 2
+        page_path = workspace / "docs" / "mods" / mod_id / "WORKSHOP.md"
+        if page_path.is_file():
+            print("workshop page exists: %s; not overwritten" % page_path)
+            return 0
+        try:
+            page_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(page_path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(workshop_page_text(manifest, mod_id, version, metadata) + "\n")
+        except OSError as exc:
+            print("ERROR: cannot write %s: %s" % (page_path, exc))
+            return 2
+        print("created workshop page: %s" % page_path)
+        return 0
 
     if args.record is not None:
         if args.upload or args.new or args.workshop_id:
@@ -408,6 +509,7 @@ def main(argv=None) -> int:
     print("preview: %s" % (preview_path if preview_path else "(none)"))
     print("visibility: %s" % (visibility_value if visibility_value else "(leave unchanged)"))
     print("tags: %s" % (", ".join(tags_value) if tags_value else "(leave unchanged)"))
+    print("title: %s (sets only a new/empty title; existing Workshop title retained)" % mod_id)
     print("metadata: %s (%s)" % (metadata_path, "present" if metadata_path.is_file() else "will be created on success"))
     print("tool: %s" % godot)
     if not args.upload:
@@ -436,6 +538,8 @@ def main(argv=None) -> int:
         return 1
     print("steam result: ok=%s result=%s message=%s" % (
         result.get("ok"), result.get("result"), result.get("message")))
+    if result.get("title_preserved") is True:
+        print("title: existing Workshop title retained")
     if result.get("needs_tos"):
         print("Steam requires the Workshop legal agreement. Accept it in Steam, then rerun.")
     result_id = normalize_id(result.get("workshop_id", ""))

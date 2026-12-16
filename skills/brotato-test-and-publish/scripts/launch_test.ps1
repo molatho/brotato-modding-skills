@@ -5,6 +5,7 @@
 #                   [-Mod MOD-ID] [-AllMods]
 #                   [-Smoke] [-SmokeOut FILE]
 #                   [-Playtest] [-PlaytestSeconds SECONDS] [-PlaytestOut FILE]
+#                   [-Progress] [-ProgressOut FILE] [-FreshProfile]
 #                   [-Timeout SECONDS]
 #
 # Isolation: the child process gets APPDATA=<workspace>/.tools/test-user, so
@@ -25,6 +26,13 @@
 # writes a JSON result, and quits. The current godot.log and modloader.log are
 # then scanned for runtime errors (shutdown-only engine noise is ignored).
 #
+# Progress mode: sets BROTATO_PROGRESS_TEST=1 and BROTATO_PROGRESS_TEST_OUT=<file>;
+# the progress helper completes configured win challenges, checks reward unlocks,
+# and reports the run-start inventory. -FreshProfile clears the isolated test
+# profile before launch (never the real profile). With -Mod, unrelated mods are
+# also added to the active ModLoader editor options profile's disabled_mods list
+# for the duration of the run, so their manifests/configs are not scanned.
+#
 # Exit codes: 0 success, 1 validation/test failure, 2 usage/IO error.
 # Windows PowerShell 5.1 compatible. On Linux/macOS use launch_test.py or .sh.
 
@@ -41,6 +49,9 @@ param(
     [switch]$Playtest,
     [int]$PlaytestSeconds = 0,
     [string]$PlaytestOut = '',
+    [switch]$Progress,
+    [string]$ProgressOut = '',
+    [switch]$FreshProfile,
     [int]$Timeout = 0
 )
 
@@ -74,6 +85,40 @@ function Read-PlaytestRecipe([string]$Path) {
             if ($weapon.Trim() -ne '') { $weapons += $weapon.Trim() }
         }
     }
+    $challenges = @()
+    if ($null -ne $data.PSObject.Properties['challenges']) {
+        if ($null -eq $data.challenges -or $data.challenges -isnot [System.Array]) {
+            throw "$Path `"challenges`" must be an array of strings"
+        }
+        foreach ($challenge in $data.challenges) {
+            if ($challenge -isnot [string]) { throw "$Path `"challenges`" must be an array of strings" }
+            if ($challenge.Trim() -ne '') { $challenges += $challenge.Trim() }
+        }
+    }
+    $expectedItems = @()
+    $expectedItemsSet = $false
+    if ($null -ne $data.PSObject.Properties['expected_starting_items']) {
+        $expectedItemsSet = $true
+        if ($null -eq $data.expected_starting_items -or $data.expected_starting_items -isnot [System.Array]) {
+            throw "$Path `"expected_starting_items`" must be an array of strings"
+        }
+        foreach ($expectedItem in $data.expected_starting_items) {
+            if ($expectedItem -isnot [string]) { throw "$Path `"expected_starting_items`" must be an array of strings" }
+            if ($expectedItem.Trim() -ne '') { $expectedItems += $expectedItem.Trim() }
+        }
+    }
+    $expectedWeapons = @()
+    $expectedWeaponsSet = $false
+    if ($null -ne $data.PSObject.Properties['expected_starting_weapons']) {
+        $expectedWeaponsSet = $true
+        if ($null -eq $data.expected_starting_weapons -or $data.expected_starting_weapons -isnot [System.Array]) {
+            throw "$Path `"expected_starting_weapons`" must be an array of strings"
+        }
+        foreach ($expectedWeapon in $data.expected_starting_weapons) {
+            if ($expectedWeapon -isnot [string]) { throw "$Path `"expected_starting_weapons`" must be an array of strings" }
+            if ($expectedWeapon.Trim() -ne '') { $expectedWeapons += $expectedWeapon.Trim() }
+        }
+    }
     $seconds = 12
     if ($null -ne $data.PSObject.Properties['seconds']) {
         if ($data.seconds -is [bool]) { throw "$Path `"seconds`" must be an integer >= 1" }
@@ -87,7 +132,55 @@ function Read-PlaytestRecipe([string]$Path) {
         character = $data.character.Trim()
         items = @($items)
         weapons = @($weapons)
+        challenges = @($challenges)
+        expectedStartingItems = @($expectedItems)
+        expectedStartingItemsSet = $expectedItemsSet
+        expectedStartingWeapons = @($expectedWeapons)
+        expectedStartingWeaponsSet = $expectedWeaponsSet
         seconds = $seconds
+    }
+}
+
+function Set-ModLoaderDisabledMods([string]$ProjectPath, [string[]]$Disabled) {
+    if ($null -eq $Disabled -or $Disabled.Count -eq 0) { return $null }
+    $optionsPath = Join-Path (Join-Path (Join-Path (Join-Path (Join-Path $ProjectPath 'addons') 'mod_loader') 'options') 'profiles') 'editor.tres'
+    if (-not (Test-Path -LiteralPath $optionsPath -PathType Leaf)) {
+        Write-Host 'warn: ModLoader editor options profile not found; unrelated mods can still log during scan'
+        return $null
+    }
+    try {
+        $original = [System.IO.File]::ReadAllBytes($optionsPath)
+        $text = [System.IO.File]::ReadAllText($optionsPath)
+    }
+    catch {
+        Write-Host "warn: cannot read ModLoader editor options profile: $($_.Exception.Message)"
+        return $null
+    }
+    $quoted = @($Disabled | Sort-Object | ForEach-Object { '"' + $_ + '"' })
+    $replacement = 'disabled_mods = [ ' + ($quoted -join ', ') + ' ]'
+    $regex = New-Object -TypeName System.Text.RegularExpressions.Regex -ArgumentList '(?m)^disabled_mods\s*=\s*\[[^\]]*\]'
+    $newText = $regex.Replace($text, $replacement, 1)
+    if ($newText -eq $text) {
+        Write-Host 'warn: disabled_mods line not found in ModLoader editor options profile; scan isolation may be incomplete'
+        return $null
+    }
+    try {
+        [System.IO.File]::WriteAllText($optionsPath, $newText, $Utf8NoBom)
+    }
+    catch {
+        Write-Host "warn: cannot patch ModLoader editor options profile: $($_.Exception.Message)"
+        return $null
+    }
+    return [pscustomobject]@{ Path = $optionsPath; Bytes = $original }
+}
+
+function Restore-ModLoaderDisabledMods($Backup) {
+    if ($null -eq $Backup) { return }
+    try {
+        [System.IO.File]::WriteAllBytes($Backup.Path, $Backup.Bytes)
+    }
+    catch {
+        Write-Host "ERROR: cannot restore ModLoader editor options profile $($Backup.Path): $($_.Exception.Message)"
     }
 }
 
@@ -96,8 +189,12 @@ if ($env:OS -ne 'Windows_NT') {
     exit 2
 }
 
-if ($Smoke -and $Playtest) {
-    Write-Host 'ERROR: -Smoke and -Playtest are mutually exclusive'
+$modeCount = 0
+if ($Smoke) { $modeCount++ }
+if ($Playtest) { $modeCount++ }
+if ($Progress) { $modeCount++ }
+if ($modeCount -gt 1) {
+    Write-Host 'ERROR: -Smoke, -Playtest, and -Progress are mutually exclusive'
     exit 2
 }
 if ($PSBoundParameters.ContainsKey('PlaytestSeconds') -and $PlaytestSeconds -lt 1) {
@@ -143,6 +240,13 @@ $godotPath = (Resolve-Path -LiteralPath $Godot).Path
 
 $testUser = Join-Path $workspacePath '.tools\test-user'
 New-Item -ItemType Directory -Force -Path $testUser | Out-Null
+if ($FreshProfile) {
+    $isolatedGameData = Join-Path $testUser 'Brotato'
+    if (Test-Path -LiteralPath $isolatedGameData) {
+        Remove-Item -LiteralPath $isolatedGameData -Recurse -Force
+    }
+    Write-Host "fresh profile: cleared $isolatedGameData"
+}
 
 $profileIds = New-Object System.Collections.Generic.List[string]
 $realUserRoot = Join-Path $env:APPDATA 'Brotato'
@@ -189,6 +293,13 @@ $envPlaytestMod = $env:BROTATO_PLAYTEST_MOD
 $envPlaytestCharacter = $env:BROTATO_PLAYTEST_CHARACTER
 $envPlaytestItems = $env:BROTATO_PLAYTEST_ITEMS
 $envPlaytestWeapons = $env:BROTATO_PLAYTEST_WEAPONS
+$envProgress = $env:BROTATO_PROGRESS_TEST
+$envProgressOut = $env:BROTATO_PROGRESS_TEST_OUT
+$envProgressMod = $env:BROTATO_PROGRESS_TEST_MOD
+$envProgressCharacter = $env:BROTATO_PROGRESS_TEST_CHARACTER
+$envProgressChallenges = $env:BROTATO_PROGRESS_TEST_CHALLENGES
+$envProgressExpectedItems = $env:BROTATO_PROGRESS_TEST_EXPECTED_ITEMS
+$envProgressExpectedWeapons = $env:BROTATO_PROGRESS_TEST_EXPECTED_WEAPONS
 
 $modsDir = $null
 foreach ($candidate in @((Join-Path $workspacePath 'mods-unpacked'), (Join-Path $projectPath 'mods-unpacked'))) {
@@ -278,10 +389,15 @@ if ($modDeps.Count -gt 0) {
     }
 }
 
+$disabledMods = @()
+if ($targetMod -ne '' -and -not $AllMods) {
+    $disabledMods = @($modDeps.Keys | Where-Object { -not $activeMods.ContainsKey($_) } | Sort-Object)
+}
+
 $playtestSeconds = 12
 $recipe = $null
 $recipePath = $null
-if ($Playtest) {
+if ($Playtest -or $Progress) {
     if ($targetMod -ne '') {
         $recipePath = Join-Path $modDirs[$targetMod] '.brotato-playtest.json'
         if (Test-Path -LiteralPath $recipePath -PathType Leaf) {
@@ -297,19 +413,21 @@ if ($Playtest) {
             Write-Host "warn: no playtest recipe at $recipePath; using helper defaults/env"
         }
     }
-    if ($PSBoundParameters.ContainsKey('PlaytestSeconds')) {
-        $playtestSeconds = $PlaytestSeconds
-    }
-    elseif ($null -ne $envPlaytestSeconds -and $envPlaytestSeconds -ne '') {
-        $parsedSeconds = 0
-        if (-not [int]::TryParse($envPlaytestSeconds, [ref]$parsedSeconds) -or $parsedSeconds -lt 1) {
-            Write-Host 'ERROR: BROTATO_PLAYTEST_SECONDS must be an integer >= 1'
-            exit 2
+    if ($Playtest) {
+        if ($PSBoundParameters.ContainsKey('PlaytestSeconds')) {
+            $playtestSeconds = $PlaytestSeconds
         }
-        $playtestSeconds = $parsedSeconds
-    }
-    elseif ($null -ne $recipe) {
-        $playtestSeconds = $recipe.seconds
+        elseif ($null -ne $envPlaytestSeconds -and $envPlaytestSeconds -ne '') {
+            $parsedSeconds = 0
+            if (-not [int]::TryParse($envPlaytestSeconds, [ref]$parsedSeconds) -or $parsedSeconds -lt 1) {
+                Write-Host 'ERROR: BROTATO_PLAYTEST_SECONDS must be an integer >= 1'
+                exit 2
+            }
+            $playtestSeconds = $parsedSeconds
+        }
+        elseif ($null -ne $recipe) {
+            $playtestSeconds = $recipe.seconds
+        }
     }
 }
 
@@ -350,6 +468,24 @@ elseif ($Playtest) {
     }
     if ($Timeout -eq 0) { $Timeout = $playtestSeconds + 30 }
 }
+elseif ($Progress) {
+    if ($ProgressOut -eq '') {
+        $resultPath = Join-Path $workspacePath '.tools\test-results\progress.json'
+    }
+    else {
+        $resultPath = $ProgressOut
+        if (-not [System.IO.Path]::IsPathRooted($resultPath)) {
+            $resultPath = Join-Path $workspacePath $resultPath
+        }
+    }
+    $resultPath = [System.IO.Path]::GetFullPath($resultPath)
+    $resultParent = Split-Path -Parent $resultPath
+    New-Item -ItemType Directory -Force -Path $resultParent | Out-Null
+    if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
+        Remove-Item -LiteralPath $resultPath -Force
+    }
+    if ($Timeout -eq 0) { $Timeout = 60 }
+}
 
 Write-Host "project: $projectPath"
 Write-Host "godot: $godotPath"
@@ -365,21 +501,26 @@ if ($modDeps.Count -gt 0) {
     }
     Write-Host ("active mods: " + ((@($activeMods.Keys) | Sort-Object) -join ', '))
     Write-Host "mod profile: $profilePath"
+    if ($disabledMods.Count -gt 0) {
+        Write-Host "modloader scan isolation: disabled $($disabledMods.Count) unrelated mod(s) via editor options"
+    }
 }
 else {
     Write-Host 'mods: none (no mods-unpacked/ manifest found)'
 }
 if ($null -ne $recipe) {
-    Write-Host "playtest recipe: $recipePath"
-    Write-Host "playtest seconds: $playtestSeconds"
+    Write-Host "test recipe: $recipePath"
+    if ($Playtest) { Write-Host "playtest seconds: $playtestSeconds" }
 }
 if ($Smoke) { Write-Host "smoke result: $resultPath" }
 elseif ($Playtest) { Write-Host "playtest result: $resultPath" }
+elseif ($Progress) { Write-Host "progress result: $resultPath" }
 Write-Host "logs: $testUser\Brotato\logs\"
 
 $argString = '--path "' + $projectPath + '"'
 if ($NoWindow) { $argString += ' --no-window' }
 
+$modOptionsBackup = Set-ModLoaderDisabledMods $projectPath $disabledMods
 $oldAppData = $env:APPDATA
 $process = $null
 try {
@@ -400,9 +541,31 @@ try {
             if ($null -eq $envPlaytestWeapons) { $env:BROTATO_PLAYTEST_WEAPONS = ($recipe.weapons -join ',') }
         }
     }
+    elseif ($Progress) {
+        $env:BROTATO_PROGRESS_TEST = '1'
+        $env:BROTATO_PROGRESS_TEST_OUT = $resultPath
+        if ($targetMod -ne '') { $env:BROTATO_PROGRESS_TEST_MOD = $targetMod }
+        if ($null -ne $recipe) {
+            if ($null -eq $envProgressCharacter) { $env:BROTATO_PROGRESS_TEST_CHARACTER = $recipe.character }
+            if ($null -eq $envProgressChallenges -and $recipe.challenges.Count -gt 0) {
+                $env:BROTATO_PROGRESS_TEST_CHALLENGES = ($recipe.challenges -join ',')
+            }
+            if ($null -eq $envProgressExpectedItems -and $recipe.expectedStartingItemsSet) {
+                $expectedItemsValue = ($recipe.expectedStartingItems -join ',')
+                if ($expectedItemsValue -eq '') { $expectedItemsValue = '__BROTATO_EMPTY__' }
+                $env:BROTATO_PROGRESS_TEST_EXPECTED_ITEMS = $expectedItemsValue
+            }
+            if ($null -eq $envProgressExpectedWeapons -and $recipe.expectedStartingWeaponsSet) {
+                $expectedWeaponsValue = ($recipe.expectedStartingWeapons -join ',')
+                if ($expectedWeaponsValue -eq '') { $expectedWeaponsValue = '__BROTATO_EMPTY__' }
+                $env:BROTATO_PROGRESS_TEST_EXPECTED_WEAPONS = $expectedWeaponsValue
+            }
+        }
+    }
     $process = Start-Process -FilePath $godotPath -ArgumentList $argString -WorkingDirectory $projectPath -PassThru -NoNewWindow
 }
 catch {
+    Restore-ModLoaderDisabledMods $modOptionsBackup
     Write-Host "ERROR: cannot start Godot: $($_.Exception.Message)"
     exit 2
 }
@@ -418,19 +581,31 @@ finally {
     $env:BROTATO_PLAYTEST_CHARACTER = $envPlaytestCharacter
     $env:BROTATO_PLAYTEST_ITEMS = $envPlaytestItems
     $env:BROTATO_PLAYTEST_WEAPONS = $envPlaytestWeapons
+    $env:BROTATO_PROGRESS_TEST = $envProgress
+    $env:BROTATO_PROGRESS_TEST_OUT = $envProgressOut
+    $env:BROTATO_PROGRESS_TEST_MOD = $envProgressMod
+    $env:BROTATO_PROGRESS_TEST_CHARACTER = $envProgressCharacter
+    $env:BROTATO_PROGRESS_TEST_CHALLENGES = $envProgressChallenges
+    $env:BROTATO_PROGRESS_TEST_EXPECTED_ITEMS = $envProgressExpectedItems
+    $env:BROTATO_PROGRESS_TEST_EXPECTED_WEAPONS = $envProgressExpectedWeapons
 }
 
 $timedOut = $false
-if ($Timeout -gt 0) {
-    if (-not $process.WaitForExit($Timeout * 1000)) {
-        $timedOut = $true
-        try { $process.Kill() } catch { }
-        try { $process.WaitForExit() } catch { }
-        Write-Host "timeout: terminated the game after $Timeout seconds"
+try {
+    if ($Timeout -gt 0) {
+        if (-not $process.WaitForExit($Timeout * 1000)) {
+            $timedOut = $true
+            try { $process.Kill() } catch { }
+            try { $process.WaitForExit() } catch { }
+            Write-Host "timeout: terminated the game after $Timeout seconds"
+        }
+    }
+    else {
+        $process.WaitForExit()
     }
 }
-else {
-    $process.WaitForExit()
+finally {
+    Restore-ModLoaderDisabledMods $modOptionsBackup
 }
 try { $process.Refresh() } catch { }
 
@@ -495,7 +670,7 @@ if ($Playtest) {
                 $isError = ($line -cmatch '^(SCRIPT ERROR:|Parse Error:|ERROR:|FATAL)')
             }
             if (-not $isError) { continue }
-            if ($line -match 'Condition "_first != nullptr" is true\.|ObjectDB instances leaked at exit|Resources still in use at exit|There are still MemoryPool allocs in use at exit') { continue }
+            if ($line -match 'Condition "_first != nullptr" is true\.|ObjectDB instances leaked at exit|Resources still in use at exit|There are still MemoryPool allocs in use at exit|CrashReporter: Failed to find engine logs') { continue }
             $errors.Add(("{0}: {1}" -f $log.Name, $line)) | Out-Null
         }
     }
@@ -515,6 +690,74 @@ if ($Playtest) {
     if ($timedOut) { Write-Host 'PLAYTEST FAIL: timed out' }
     if ($resultOk -and -not $timedOut -and $logs.Count -gt 0 -and $errors.Count -eq 0) {
         Write-Host 'PLAYTEST OK'
+        exit 0
+    }
+    exit 1
+}
+
+if ($Progress) {
+    $resultOk = $false
+    if (-not (Test-Path -LiteralPath $resultPath -PathType Leaf)) {
+        Write-Host "PROGRESS FAIL: no result file written (timedOut=$timedOut, exit=$($process.ExitCode))"
+    }
+    else {
+        $result = $null
+        try {
+            $result = Get-Content -LiteralPath $resultPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        }
+        catch {
+            Write-Host "PROGRESS FAIL: cannot read result: $($_.Exception.Message)"
+        }
+        if ($null -ne $result) {
+            $json = $result | ConvertTo-Json -Depth 10
+            Write-Host "PROGRESS: $json"
+            $resultOk = ($result.ok -eq $true)
+            if (-not $resultOk) { Write-Host 'PROGRESS FAIL: result ok is not true' }
+        }
+    }
+
+    $logs = @()
+    foreach ($name in @('godot.log', 'modloader.log')) {
+        $file = Get-ChildItem -LiteralPath $testUser -Recurse -File -Filter $name -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($null -ne $file) { $logs += $file }
+    }
+    $errors = New-Object System.Collections.Generic.List[string]
+    foreach ($log in $logs) {
+        try {
+            $lines = Get-Content -LiteralPath $log.FullName -Encoding UTF8 -ErrorAction Stop
+        }
+        catch {
+            $errors.Add(("{0}: cannot read: {1}" -f $log.Name, $_.Exception.Message)) | Out-Null
+            continue
+        }
+        foreach ($line in $lines) {
+            if ($log.Name -eq 'modloader.log') {
+                $isError = ($line -cmatch '(^|\s)(ERROR|FATAL)\b')
+            }
+            else {
+                $isError = ($line -cmatch '^(SCRIPT ERROR:|Parse Error:|ERROR:|FATAL)')
+            }
+            if (-not $isError) { continue }
+            if ($line -match 'Condition "_first != nullptr" is true\.|ObjectDB instances leaked at exit|Resources still in use at exit|There are still MemoryPool allocs in use at exit|CrashReporter: Failed to find engine logs') { continue }
+            $errors.Add(("{0}: {1}" -f $log.Name, $line)) | Out-Null
+        }
+    }
+    if ($logs.Count -gt 0) {
+        Write-Host ("PROGRESS logs: " + (($logs | ForEach-Object { $_.FullName }) -join ', '))
+    }
+    else {
+        Write-Host "PROGRESS FAIL: no godot.log or modloader.log under $testUser"
+    }
+    if ($errors.Count -gt 0) {
+        Write-Host "PROGRESS LOG ERRORS ($($errors.Count)):"
+        foreach ($line in $errors) { Write-Host "  $line" }
+    }
+    elseif ($logs.Count -gt 0) {
+        Write-Host 'PROGRESS logs clean'
+    }
+    if ($timedOut) { Write-Host 'PROGRESS FAIL: timed out' }
+    if ($resultOk -and -not $timedOut -and $logs.Count -gt 0 -and $errors.Count -eq 0) {
+        Write-Host 'PROGRESS OK'
         exit 0
     }
     exit 1

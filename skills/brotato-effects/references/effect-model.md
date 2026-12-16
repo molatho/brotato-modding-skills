@@ -35,6 +35,18 @@ Numeric values in `.tres`:
 - **`custom_args`** — `CustomArg` resources that format extra tooltip arguments (e.g. Esty's Couch's "+2 HP Regeneration for every -1% Speed you have").
 - **`get_args(player_index: int) -> Array`** — returns the values substituted into `{0}`, `{1}`, … in the translation string. The default `effect.gd` returns two: `[str(get_applied_value(player_index)), tr(key.to_upper())]`. The tooltip-only variant is `get_args_tool() -> Array`, returning `[str(value), tr(key.to_upper())]`.
 
+## Stat gains (`gain_*`) are effectiveness pseudo-stats
+
+`RunData.get_stat_gain(stat_hash)` looks up `gain_<stat>` in the player effects and returns
+`1 + value/100`; `RunData.get_stat` multiplies the flat stat by that. `StatGainsModificationEffect`
+(`res://effects/items/stat_gains_modification_effect.gd`) writes those keys from its
+`stats_modified` array, using `value` as the percentage and `stat_displayed` as the tooltip's stat
+label. A flat stat effect (`key = "stat_ranged_damage"`, `SUM`) and a `+25%` effectiveness effect
+(`StatGainsModificationEffect`, `stats_modified = ["stat_ranged_damage"]`) are different things.
+For "Damage" effects, `stat_displayed` is typically `stat_damage`, while `stats_modified` uses
+`stat_percent_damage` plus the damage-category keys. See the `brotato-progression` skill's
+stat-effectiveness reference for the full table and example.
+
 ## Concrete vanilla instance — Acid's "+8 Max HP"
 
 `res://items/all/00_base_game/acid/acid_effect_1.tres`:
