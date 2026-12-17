@@ -15,6 +15,7 @@
 #   content_folder: string    (absolute path to the mod zip)
 #   title: string             (used for new items or an empty existing title; existing titles are retained)
 #   preview: string           (absolute image path, optional)
+#   preview_only: bool        (existing item only; update only the preview image)
 #   visibility: int           (0 public, 1 friends, 2 private, 3 unlisted; optional)
 #   tags: [string]            (optional; empty means leave unchanged)
 #   result_path: string       (absolute path for the JSON result)
@@ -84,6 +85,10 @@ func _ready() -> void:
         _finish(false, 8, "Unsupported action: " + _action)
         return
 
+    if bool(_config.get("preview_only", false)) and _new_item:
+        _finish(false, 8, "preview_only is only valid for an existing item")
+        return
+
     if _new_item:
         if not _workshop_id.empty():
             _finish(false, 8, "new_item cannot have a workshop_id")
@@ -138,6 +143,17 @@ func _start_update(keep_title: bool = false) -> void:
     _update_handle = Steam.startItemUpdate(_app_id, int(_workshop_id))
     if _update_handle == 0:
         _finish(false, 8, "startItemUpdate returned no handle")
+        return
+
+    if bool(_config.get("preview_only", false)):
+        var preview_only := str(_config.get("preview", ""))
+        if preview_only.empty() or not File.new().file_exists(preview_only):
+            _finish(false, 9, "Preview image not found: " + preview_only)
+            return
+        if not Steam.setItemPreview(_update_handle, preview_only):
+            _finish(false, 8, "setItemPreview failed")
+            return
+        Steam.submitItemUpdate(_update_handle, "")
         return
 
     if not keep_title:

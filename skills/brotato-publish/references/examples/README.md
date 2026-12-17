@@ -6,4 +6,5 @@
   run it by hand; the helper stages a copy under `<workspace>/.tools/publish-uploader/` and supplies
   a JSON request through `BROTATO_PUBLISH_CONFIG`. For an existing item it queries the UGC details
   first and preserves a non-empty Workshop title; the configured mod-id title is used only for a new
-  item or an empty title.
+  item or an empty title. A direct request can set `preview_only: true` on an existing item to
+  replace only the preview image, leaving the title, content, tags, and visibility untouched.
